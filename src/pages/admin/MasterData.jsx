@@ -54,7 +54,7 @@ const MasterData = () => {
     // --- State Search & Filter ---
     const [kataKunciSantri, setKataKunciSantri] = useState('');
     const [filterKelas, setFilterKelas] = useState('SEMUA');
-    const [filterStatusSantri, setFilterStatusSantri] = useState('AKTIF'); // Filter Status Demografi
+    const [filterStatusSantri, setFilterStatusSantri] = useState('AKTIF');
     const [kataKunciKelas, setKataKunciKelas] = useState('');
 
     // --- State Database ---
@@ -67,14 +67,15 @@ const MasterData = () => {
     // --- State Modals & Form ---
     const [isSubmitting, setIsSubmitting] = useState(false);
 
-    // Form Santri 
+    // Form Santri (Dengan Status Demografi, Tanggal/Alasan Mutasi, & Sanksi)
     const [isModalSantriBuka, setIsModalSantriBuka] = useState(false);
     const [isEditSantriMode, setIsEditSantriMode] = useState(false);
     const [editSantriId, setEditSantriId] = useState(null);
     const [formSantri, setFormSantri] = useState({
         nama: '', kelas_id: '', gender: 'Laki-laki', kota: '',
         namaWali: '', waWali: '', status_santri: 'AKTIF',
-        is_banned: false, alasan_banned: '' // TAMBAHAN SANKSI
+        tanggal_status: '', keterangan_status: '',
+        is_banned: false, alasan_banned: ''
     });
 
     // Modal Riwayat Perizinan Santri
@@ -121,7 +122,9 @@ const MasterData = () => {
     const fetchDataKelas = async () => {
         setIsLoadingKelas(true);
         try {
-            const { data, error } = await supabase.from('kelas').select(`id, nama_kelas, wali_kelas_id, users!kelas_wali_kelas_id_fkey(nama_lengkap), santri(id)`);
+            const { data, error } = await supabase
+                .from('kelas')
+                .select(`id, nama_kelas, wali_kelas_id, users!kelas_wali_kelas_id_fkey(nama_lengkap), santri(id, status_santri)`);
             if (error) throw error;
 
             let formatted = data.map(k => ({
@@ -129,7 +132,10 @@ const MasterData = () => {
                 nama: k.nama_kelas,
                 wali_kelas_id: k.wali_kelas_id || '',
                 wali: k.users ? k.users.nama_lengkap : '-',
-                totalSantri: k.santri ? k.santri.length : 0
+                // Hanya hitung santri berstatus AKTIF
+                totalSantri: k.santri
+                    ? k.santri.filter(s => !s.status_santri || s.status_santri === 'AKTIF').length
+                    : 0
             }));
 
             formatted.sort((a, b) => {
@@ -154,10 +160,9 @@ const MasterData = () => {
     const fetchDataSantri = async () => {
         setIsLoadingSantri(true);
         try {
-            // TERMASUK IS_BANNED DAN ALASAN_BANNED
             const { data, error } = await supabase
                 .from('santri')
-                .select(`id, nama_lengkap, jenis_kelamin, kota_asal, nama_wali, nomor_wa_wali, kelas_id, status_santri, is_banned, alasan_banned, kelas(nama_kelas)`)
+                .select(`id, nama_lengkap, jenis_kelamin, kota_asal, nama_wali, nomor_wa_wali, kelas_id, status_santri, tanggal_status, keterangan_status, is_banned, alasan_banned, kelas(nama_kelas)`)
                 .order('nama_lengkap', { ascending: true });
 
             if (error) throw error;
@@ -211,6 +216,8 @@ const MasterData = () => {
                     waliSiswa: s.nama_wali,
                     nomorWhatsApp: s.nomor_wa_wali,
                     status_santri: s.status_santri || 'AKTIF',
+                    tanggal_status: s.tanggal_status || '',
+                    keterangan_status: s.keterangan_status || '',
                     is_banned: s.is_banned || false,
                     alasan_banned: s.alasan_banned || '',
                     totalIzinSemester: track.totalIzinSemester,
@@ -229,6 +236,13 @@ const MasterData = () => {
             case 'CUTI': return <span className="px-2 py-0.5 bg-gray-200 text-gray-700 rounded font-bold text-[10px]">CUTI</span>;
             default: return <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded font-bold text-[10px]">AKTIF</span>;
         }
+    };
+
+    const formatTanggalIndo = (dateStr) => {
+        if (!dateStr) return '';
+        const d = new Date(dateStr);
+        if (isNaN(d.getTime())) return dateStr;
+        return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
     };
 
     const bukaModalRiwayat = async (santri) => {
@@ -373,6 +387,7 @@ const MasterData = () => {
         setFormSantri({
             nama: '', kelas_id: '', gender: 'Laki-laki', kota: '',
             namaWali: '', waWali: '', status_santri: 'AKTIF',
+            tanggal_status: '', keterangan_status: '',
             is_banned: false, alasan_banned: ''
         });
         setIsModalSantriBuka(true);
@@ -389,6 +404,8 @@ const MasterData = () => {
             namaWali: santri.waliSiswa,
             waWali: santri.nomorWhatsApp,
             status_santri: santri.status_santri || 'AKTIF',
+            tanggal_status: santri.tanggal_status || '',
+            keterangan_status: santri.keterangan_status || '',
             is_banned: santri.is_banned || false,
             alasan_banned: santri.alasan_banned || ''
         });
@@ -399,6 +416,7 @@ const MasterData = () => {
         if (!formSantri.nama.trim() || !formSantri.kelas_id || !formSantri.waWali.trim()) return alert("Nama, Kelas, dan Nomor WA wajib diisi!");
         setIsSubmitting(true);
         try {
+            const isNonAktif = formSantri.status_santri !== 'AKTIF';
             const payload = {
                 nama_lengkap: formSantri.nama.trim(),
                 kelas_id: formSantri.kelas_id,
@@ -407,6 +425,8 @@ const MasterData = () => {
                 nama_wali: formSantri.namaWali.trim(),
                 nomor_wa_wali: formSantri.waWali.trim(),
                 status_santri: formSantri.status_santri,
+                tanggal_status: isNonAktif ? (formSantri.tanggal_status || null) : null,
+                keterangan_status: isNonAktif ? formSantri.keterangan_status.trim() : '',
                 status_asrama: 'DI_PONDOK',
                 is_banned: formSantri.is_banned,
                 alasan_banned: formSantri.is_banned ? formSantri.alasan_banned : ''
@@ -424,7 +444,10 @@ const MasterData = () => {
             setIsModalSantriBuka(false);
             fetchDataSantri();
             fetchDataKelas();
-        } catch (error) { alert("Gagal menyimpan data santri."); } finally { setIsSubmitting(false); }
+        } catch (error) {
+            console.error(error);
+            alert("Gagal menyimpan data santri.");
+        } finally { setIsSubmitting(false); }
     };
 
     const handleHapusSantri = async (id, nama) => {
@@ -436,6 +459,37 @@ const MasterData = () => {
                 fetchDataKelas();
             } catch (err) { alert("Gagal menghapus data santri."); }
         }
+    };
+
+    // ==========================================
+    // FUNGSI EKSPOR EXCEL (REKAP SANTRI / MUTASI)
+    // ==========================================
+    const handleExportExcel = () => {
+        if (sortedSantri.length === 0) {
+            return alert("Tidak ada data santri yang dapat diekspor pada filter saat ini.");
+        }
+
+        const dataToExport = sortedSantri.map((s, idx) => ({
+            "No": idx + 1,
+            "Nama Santri": s.nama,
+            "Kelas": s.kelas,
+            "Jenis Kelamin": s.gender,
+            "Status": s.status_santri,
+            "Tanggal Mutasi / Status": s.tanggal_status ? formatTanggalIndo(s.tanggal_status) : '-',
+            "Keterangan / Alasan": s.keterangan_status || '-',
+            "Kota Asal": s.kotaAsal || '-',
+            "Nama Wali": s.waliSiswa || '-',
+            "No. WhatsApp Wali": s.nomorWhatsApp || '-'
+        }));
+
+        const worksheet = XLSX.utils.json_to_sheet(dataToExport);
+        const workbook = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(workbook, worksheet, "Rekap Santri");
+
+        const dateStr = new Date().toISOString().slice(0, 10);
+        const statusLabel = filterStatusSantri === 'SEMUA' ? 'SemuaStatus' : filterStatusSantri;
+        const kelasLabel = filterKelas === 'SEMUA' ? 'SemuaKelas' : `Kelas_${filterKelas}`;
+        XLSX.writeFile(workbook, `Rekap_Santri_${statusLabel}_${kelasLabel}_${dateStr}.xlsx`);
     };
 
     const unduhTemplateExcel = () => {
@@ -637,8 +691,8 @@ const MasterData = () => {
 
                 {tabAktif === 'SANTRI' && (
                     <div className="animate-fade-in">
-                        <div className="bg-white p-4 rounded-t-2xl border border-gray-200 border-b-0 flex flex-col lg:flex-row gap-4 items-center justify-between">
-                            <div className="flex flex-col md:flex-row gap-3 w-full lg:w-auto flex-1">
+                        <div className="bg-white p-4 rounded-t-2xl border border-gray-200 border-b-0 flex flex-col xl:flex-row gap-4 items-center justify-between">
+                            <div className="flex flex-col md:flex-row gap-3 w-full xl:w-auto flex-1">
                                 <div className="relative flex-1 md:max-w-xs">
                                     <input type="text" placeholder="Cari Nama Santri / Kota..." value={kataKunciSantri} onChange={(e) => setKataKunciSantri(e.target.value)} className="w-full pl-10 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm" />
                                     <Search className="absolute left-3 top-3 text-gray-400" size={18} />
@@ -659,9 +713,16 @@ const MasterData = () => {
                                     <option value="CUTI">Cuti Sementara</option>
                                 </select>
                             </div>
-                            <div className="flex items-center gap-3 w-full lg:w-auto mt-2 lg:mt-0">
-                                <button onClick={() => setIsModalImportBuka(true)} className="flex-1 lg:flex-none bg-white border border-gray-200 hover:border-emerald-500 hover:text-emerald-600 text-gray-700 px-4 py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-sm"><FileSpreadsheet size={18} /> Impor Data</button>
-                                <button onClick={bukaModalTambahSantri} className="flex-1 lg:flex-none bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors shadow-sm"><Plus size={18} /> Tambah Santri</button>
+                            <div className="flex flex-wrap items-center gap-2.5 w-full xl:w-auto mt-2 xl:mt-0">
+                                <button onClick={handleExportExcel} className="flex-1 sm:flex-none bg-blue-50 border border-blue-200 hover:bg-blue-100 text-blue-700 px-4 py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-sm" title="Unduh data sesuai filter ke Excel">
+                                    <Download size={18} /> Ekspor Excel
+                                </button>
+                                <button onClick={() => setIsModalImportBuka(true)} className="flex-1 sm:flex-none bg-white border border-gray-200 hover:border-emerald-500 hover:text-emerald-600 text-gray-700 px-4 py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-sm">
+                                    <FileSpreadsheet size={18} /> Impor Data
+                                </button>
+                                <button onClick={bukaModalTambahSantri} className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors shadow-sm">
+                                    <Plus size={18} /> Tambah Santri
+                                </button>
                             </div>
                         </div>
 
@@ -704,7 +765,19 @@ const MasterData = () => {
                                                             </span>
                                                         )}
                                                     </div>
-                                                    {getStatusDemografiBadge(santri.status_santri)}
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        {getStatusDemografiBadge(santri.status_santri)}
+                                                        {santri.status_santri !== 'AKTIF' && santri.tanggal_status && (
+                                                            <span className="text-[10px] font-semibold text-gray-500">
+                                                                • {formatTanggalIndo(santri.tanggal_status)}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    {santri.status_santri !== 'AKTIF' && santri.keterangan_status && (
+                                                        <p className="text-[11px] text-gray-500 italic mt-1 max-w-xs line-clamp-2" title={santri.keterangan_status}>
+                                                            "{santri.keterangan_status}"
+                                                        </p>
+                                                    )}
                                                 </td>
                                                 <td className="px-6 py-4">
                                                     <div className="flex flex-col items-start gap-1.5">
@@ -788,7 +861,7 @@ const MasterData = () => {
                                                 <div className="flex items-center gap-2">Nama Kelas {getSortIcon(sortConfigKelas, 'nama')}</div>
                                             </th>
                                             <th className="px-6 py-4 cursor-pointer hover:bg-gray-100" onClick={() => handleSort('totalSantri', sortConfigKelas, setSortConfigKelas)}>
-                                                <div className="flex items-center gap-2">Total Santri {getSortIcon(sortConfigKelas, 'totalSantri')}</div>
+                                                <div className="flex items-center gap-2">Total Santri Aktif {getSortIcon(sortConfigKelas, 'totalSantri')}</div>
                                             </th>
                                             <th className="px-6 py-4 cursor-pointer hover:bg-gray-100" onClick={() => handleSort('wali', sortConfigKelas, setSortConfigKelas)}>
                                                 <div className="flex items-center gap-2">Walikelas (Penanggung Jawab) {getSortIcon(sortConfigKelas, 'wali')}</div>
@@ -932,7 +1005,7 @@ const MasterData = () => {
                 </div>
             )}
 
-            {/* Modal Santri (Edit Data, Status & Sanksi) */}
+            {/* Modal Santri (Edit Data, Status Demografi, Tanggal/Alasan Mutasi & Sanksi) */}
             {isModalSantriBuka && (
                 <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-sm animate-fade-in" onClick={() => setIsModalSantriBuka(false)}>
                     <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg overflow-hidden animate-slide-up flex flex-col max-h-[90vh]" onClick={(e) => e.stopPropagation()}>
@@ -944,23 +1017,51 @@ const MasterData = () => {
 
                             {/* AREA STATUS SANTRI DEMOGRAFI */}
                             {isEditSantriMode && (
-                                <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-2">
-                                    <label className="flex items-center gap-1.5 text-sm font-bold text-blue-900 mb-2">
-                                        <ActivitySquare size={16} className="text-blue-600" />
-                                        Status Demografi Santri
-                                    </label>
-                                    <select
-                                        value={formSantri.status_santri}
-                                        onChange={(e) => setFormSantri({ ...formSantri, status_santri: e.target.value })}
-                                        className="w-full px-4 py-2.5 bg-white border border-blue-200 rounded-xl focus:ring-2 focus:ring-blue-500 text-sm font-bold text-gray-700 shadow-sm"
-                                    >
-                                        <option value="AKTIF">Aktif (Masih di Pondok)</option>
-                                        <option value="MUTASI">Mutasi Keluar / Pindah</option>
-                                        <option value="DO">Drop Out (Dikeluarkan)</option>
-                                        <option value="LULUS">Lulus / Alumni</option>
-                                        <option value="CUTI">Cuti / Nonaktif Sementara</option>
-                                    </select>
-                                    <p className="text-[10px] text-blue-700 mt-2 font-medium italic">
+                                <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-2 space-y-3">
+                                    <div>
+                                        <label className="flex items-center gap-1.5 text-sm font-bold text-blue-900 mb-2">
+                                            <ActivitySquare size={16} className="text-blue-600" />
+                                            Status Demografi Santri
+                                        </label>
+                                        <select
+                                            value={formSantri.status_santri}
+                                            onChange={(e) => setFormSantri({ ...formSantri, status_santri: e.target.value })}
+                                            className="w-full px-4 py-2.5 bg-white border border-blue-200 rounded-xl focus:ring-2 focus:ring-blue-500 text-sm font-bold text-gray-700 shadow-sm"
+                                        >
+                                            <option value="AKTIF">Aktif (Masih di Pondok)</option>
+                                            <option value="MUTASI">Mutasi Keluar / Pindah</option>
+                                            <option value="DO">Drop Out (Dikeluarkan)</option>
+                                            <option value="LULUS">Lulus / Alumni</option>
+                                            <option value="CUTI">Cuti / Nonaktif Sementara</option>
+                                        </select>
+                                    </div>
+
+                                    {/* INPUT TANGGAL & ALASAN MUTASI (MUNCUL JIKA STATUS BUKAN AKTIF) */}
+                                    {formSantri.status_santri !== 'AKTIF' && (
+                                        <div className="space-y-3 pt-2 border-t border-blue-200/70 animate-fade-in">
+                                            <div>
+                                                <label className="block text-xs font-bold text-blue-900 mb-1">Tanggal Mutasi / Perubahan Status</label>
+                                                <input
+                                                    type="date"
+                                                    value={formSantri.tanggal_status}
+                                                    onChange={(e) => setFormSantri({ ...formSantri, tanggal_status: e.target.value })}
+                                                    className="w-full px-3.5 py-2 bg-white border border-blue-200 rounded-xl focus:ring-2 focus:ring-blue-500 text-sm text-gray-700"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-xs font-bold text-blue-900 mb-1">Keterangan / Alasan Pindah</label>
+                                                <input
+                                                    type="text"
+                                                    placeholder="Contoh: Pindah ke SMPN 1 Cirebon / Ikut orang tua..."
+                                                    value={formSantri.keterangan_status}
+                                                    onChange={(e) => setFormSantri({ ...formSantri, keterangan_status: e.target.value })}
+                                                    className="w-full px-3.5 py-2 bg-white border border-blue-200 rounded-xl focus:ring-2 focus:ring-blue-500 text-sm text-gray-700"
+                                                />
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    <p className="text-[10px] text-blue-700 font-medium italic">
                                         Mengubah status selain "Aktif" akan mengecualikan santri ini dari kalkulasi demografi pondok.
                                     </p>
                                 </div>
