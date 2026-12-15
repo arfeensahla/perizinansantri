@@ -4,7 +4,7 @@ import {
     Activity, UserPlus, Clock, ClipboardCheck, Eye,
     Scan, PlusSquare, Home, QrCode, History, Loader2,
     CalendarRange, ShieldCheck, ArrowRight, BookOpen, ChevronLeft,
-    BellRing, BellOff, BarChart2 // <-- Tambahan ikon BarChart2 untuk menu Rekap
+    BellRing, BellOff, BarChart2, Bus
 } from 'lucide-react';
 import { supabase } from './services/supabaseClient';
 
@@ -15,7 +15,8 @@ import MasterData from './pages/admin/MasterData';
 import SemuaIzin from './pages/admin/SemuaIzin';
 import AuditLog from './pages/admin/AuditLog';
 import DashboardAdmin from './pages/admin/DashboardAdmin';
-import RekapKehadiranSantri from './pages/admin/RekapKehadiranSantri'; // <-- Import komponen Rekap
+import RekapKehadiranSantri from './pages/admin/RekapKehadiranSantri';
+import ManajemenLiburan from './pages/admin/ManajemenLiburan';
 
 import DashboardWalikelas from './pages/walikelas/DashboardWalikelas';
 import KelasSaya from './pages/walikelas/KelasSaya';
@@ -100,7 +101,7 @@ const MainLayout = () => {
 
     const getMenusByRole = (role) => {
         switch (role) {
-            case 'ADMIN': return ['Dashboard', 'Rekap Kehadiran', 'Manajemen User', 'Master Data', 'Semua Izin', 'Audit Log'];
+            case 'ADMIN': return ['Dashboard', 'Rekap Kehadiran', 'Perpulangan Liburan', 'Manajemen User', 'Master Data', 'Semua Izin', 'Audit Log'];
             case 'WALIKELAS': return ['Dashboard', 'Kelas Saya', 'Ajukan Izin', 'Perpanjangan Izin', 'Status Pengajuan'];
             case 'SEKRETARIS_MUDIR': return ['Dashboard', 'Rekap Kehadiran', 'Persetujuan Izin', 'Monitoring'];
             case 'KESANTRIAN': return ['Dashboard', 'Scan Pos Kesantrian', 'Monitoring Kesantrian', 'Riwayat Scan'];
@@ -258,6 +259,7 @@ const MainLayout = () => {
         switch (menu) {
             case 'Dashboard': return <Home size={size} />;
             case 'Rekap Kehadiran': return <BarChart2 size={size} />;
+            case 'Perpulangan Liburan': return <Bus size={size} />;
             case 'Manajemen User': return <Users size={size} />;
             case 'Master Data': return <Database size={size} />;
             case 'Semua Izin': return <ClipboardList size={size} />;
@@ -281,6 +283,7 @@ const MainLayout = () => {
     const getShortLabel = (menu) => {
         if (menu === 'Dashboard') return 'Beranda';
         if (menu === 'Rekap Kehadiran') return 'Rekap';
+        if (menu === 'Perpulangan Liburan') return 'Liburan';
         if (menu === 'Manajemen User') return 'User';
         if (menu === 'Master Data') return 'Data';
         if (menu === 'Semua Izin') return 'Semua Izin';
@@ -300,6 +303,7 @@ const MainLayout = () => {
             switch (activeMenu) {
                 case 'Dashboard': return <DashboardAdmin />;
                 case 'Rekap Kehadiran': return <RekapKehadiranSantri />;
+                case 'Perpulangan Liburan': return <ManajemenLiburan />;
                 case 'Manajemen User': return <ManajemenUser />;
                 case 'Master Data': return <MasterData />;
                 case 'Semua Izin': return <SemuaIzin />;

@@ -1,0 +1,1048 @@
+import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import {
+    Calendar, Bus, QrCode, Users, Plus, Search, Download, CheckCircle2,
+    Clock, ShieldCheck, ClipboardCheck, Home, AlertTriangle, Loader2,
+    X, UserPlus, Trash2, RefreshCw, MapPin, Phone, FileSpreadsheet
+} from 'lucide-react';
+import { supabase } from '../../services/supabaseClient';
+import * as XLSX from 'xlsx';
+
+const ManajemenLiburan = () => {
+    // --- State Periode ---
+    const [listPeriode, setListPeriode] = useState([]);
+    const [selectedPeriodeId, setSelectedPeriodeId] = useState('');
+    const [isLoadingPeriode, setIsLoadingPeriode] = useState(true);
+
+    // --- State Data Tiket & Konsulat ---
+    const [tabAktif, setTabAktif] = useState('MONITORING'); // 'MONITORING' | 'KONSULAT'
+    const [dataTiket, setDataTiket] = useState([]);
+    const [dataKonsulat, setDataKonsulat] = useState([]);
+    const [isLoadingData, setIsLoadingData] = useState(false);
+    const [isGenerating, setIsGenerating] = useState(false);
+
+    // --- Filter Monitoring ---
+    const [searchQuery, setSearchQuery] = useState('');
+    const [filterKelas, setFilterKelas] = useState('SEMUA');
+    const [filterStatus, setFilterStatus] = useState('SEMUA');
+    const [filterJalur, setFilterJalur] = useState('SEMUA'); // 'SEMUA' | 'KONSULAT' | 'MANDIRI'
+
+    // --- Modal Buat Periode ---
+    const [isModalPeriodeBuka, setIsModalPeriodeBuka] = useState(false);
+    const [formPeriode, setFormPeriode] = useState({
+        nama_periode: '',
+        tanggal_mulai: '',
+        batas_kembali: ''
+    });
+    const [isSavingPeriode, setIsSavingPeriode] = useState(false);
+
+    // --- Modal Tambah/Edit Konsulat ---
+    const [isModalKonsulatBuka, setIsModalKonsulatBuka] = useState(false);
+    const [formKonsulat, setFormKonsulat] = useState({
+        nama_rombongan: '',
+        pj_nama: '',
+        pj_wa: ''
+    });
+    const [isSavingKonsulat, setIsSavingKonsulat] = useState(false);
+
+    // --- Modal Atur Anggota Konsulat ---
+    const [isModalAnggotaBuka, setIsModalAnggotaBuka] = useState(false);
+    const [konsulatTerpilih, setKonsulatTerpilih] = useState(null);
+    const [selectedTiketIds, setSelectedTiketIds] = useState([]);
+    const [searchAnggota, setSearchAnggota] = useState('');
+    const [filterKelasAnggota, setFilterKelasAnggota] = useState('SEMUA');
+    const [filterKotaAnggota, setFilterKotaAnggota] = useState('');
+    const [isSavingAnggota, setIsSavingAnggota] = useState(false);
+
+    // --- Modal Preview QR Code ---
+    const [qrPreview, setQrPreview] = useState(null); // { kode, judul, subjudul, tipe }
+
+    useEffect(() => {
+        fetchPeriode();
+    }, []);
+
+    useEffect(() => {
+        if (selectedPeriodeId) {
+            fetchDetailPeriode(selectedPeriodeId);
+        } else {
+            setDataTiket([]);
+            setDataKonsulat([]);
+        }
+    }, [selectedPeriodeId]);
+
+    const fetchPeriode = async () => {
+        setIsLoadingPeriode(true);
+        try {
+            const { data, error } = await supabase
+                .from('periode_liburan')
+                .select('*')
+                .order('created_at', { ascending: false });
+
+            if (error) throw error;
+            setListPeriode(data || []);
+            if (data && data.length > 0 && !selectedPeriodeId) {
+                const aktif = data.find(p => p.is_active) || data[0];
+                setSelectedPeriodeId(aktif.id);
+            }
+        } catch (err) {
+            console.error('Gagal memuat periode liburan:', err);
+        } finally {
+            setIsLoadingPeriode(false);
+        }
+    };
+
+    const fetchDetailPeriode = async (periodeId) => {
+        setIsLoadingData(true);
+        try {
+            const [tiketRes, konsulatRes] = await Promise.all([
+                supabase
+                    .from('perpulangan_liburan')
+                    .select(`
+                        *,
+                        santri (
+                            id, nama_lengkap, jenis_kelamin, kota_asal, nomor_wa_wali,
+                            kelas ( nama_kelas )
+                        ),
+                        rombongan_konsulat ( id, nama_rombongan, kode_konsulat )
+                    `)
+                    .eq('periode_id', periodeId),
+                supabase
+                    .from('rombongan_konsulat')
+                    .select('*')
+                    .eq('periode_id', periodeId)
+                    .order('nama_rombongan', { ascending: true })
+            ]);
+
+            if (tiketRes.error) throw tiketRes.error;
+            if (konsulatRes.error) throw konsulatRes.error;
+
+            const formattedTiket = (tiketRes.data || [])
+                .map(t => ({
+                    ...t,
+                    nama_santri: t.santri?.nama_lengkap || '-',
+                    kelas: t.santri?.kelas?.nama_kelas || '-',
+                    gender: t.santri?.jenis_kelamin || '-',
+                    kota_asal: t.santri?.kota_asal || '-',
+                    wa_wali: t.santri?.nomor_wa_wali || '-',
+                    nama_konsulat: t.rombongan_konsulat?.nama_rombongan || null
+                }))
+                .sort((a, b) => a.nama_santri.localeCompare(b.nama_santri, 'id'));
+
+            setDataTiket(formattedTiket);
+            setDataKonsulat(konsulatRes.data || []);
+        } catch (err) {
+            console.error('Gagal memuat detail liburan:', err);
+        } finally {
+            setIsLoadingData(false);
+        }
+    };
+
+    // --- Buat Periode Liburan Baru ---
+    const handleSimpanPeriode = async (e) => {
+        e.preventDefault();
+        if (!formPeriode.nama_periode || !formPeriode.tanggal_mulai || !formPeriode.batas_kembali) {
+            return alert('Lengkapi semua data periode liburan.');
+        }
+
+        setIsSavingPeriode(true);
+        try {
+            const { data, error } = await supabase
+                .from('periode_liburan')
+                .insert([{
+                    nama_periode: formPeriode.nama_periode.trim(),
+                    tanggal_mulai: new Date(formPeriode.tanggal_mulai).toISOString(),
+                    batas_kembali: new Date(formPeriode.batas_kembali).toISOString(),
+                    is_active: true
+                }])
+                .select()
+                .single();
+
+            if (error) throw error;
+
+            setIsModalPeriodeBuka(false);
+            setFormPeriode({ nama_periode: '', tanggal_mulai: '', batas_kembali: '' });
+            await fetchPeriode();
+            setSelectedPeriodeId(data.id);
+        } catch (err) {
+            console.error(err);
+            alert('Gagal membuat periode liburan: ' + err.message);
+        } finally {
+            setIsSavingPeriode(false);
+        }
+    };
+
+    // --- Generate / Sinkronisasi Tiket Santri Aktif ---
+    const handleGenerateTiket = async () => {
+        if (!selectedPeriodeId) return;
+        setIsGenerating(true);
+        try {
+            const { data: santriAktif, error: santriErr } = await supabase
+                .from('santri')
+                .select('id, status_santri');
+
+            if (santriErr) throw santriErr;
+
+            const validSantri = (santriAktif || []).filter(
+                s => !s.status_santri || s.status_santri === 'AKTIF'
+            );
+
+            const existingSantriIds = new Set(dataTiket.map(t => t.santri_id));
+            const santriBaru = validSantri.filter(s => !existingSantriIds.has(s.id));
+
+            if (santriBaru.length === 0) {
+                alert('Seluruh santri aktif sudah memiliki tiket pada periode ini.');
+                return;
+            }
+
+            const payload = santriBaru.map(s => ({
+                periode_id: selectedPeriodeId,
+                santri_id: s.id,
+                kode_tiket: `LBR-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
+                status: 'BELUM_PULANG'
+            }));
+
+            const { error: insertErr } = await supabase
+                .from('perpulangan_liburan')
+                .insert(payload);
+
+            if (insertErr) throw insertErr;
+
+            alert(`Berhasil membuat ${santriBaru.length} tiket perpulangan santri!`);
+            fetchDetailPeriode(selectedPeriodeId);
+        } catch (err) {
+            console.error(err);
+            alert('Gagal generate tiket: ' + err.message);
+        } finally {
+            setIsGenerating(false);
+        }
+    };
+
+    // --- Tambah Rombongan Konsulat ---
+    const handleSimpanKonsulat = async (e) => {
+        e.preventDefault();
+        if (!formKonsulat.nama_rombongan.trim()) return alert('Nama rombongan wajib diisi.');
+        setIsSavingKonsulat(true);
+        try {
+            const kodeUnik = `KSL-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+            const { error } = await supabase
+                .from('rombongan_konsulat')
+                .insert([{
+                    periode_id: selectedPeriodeId,
+                    kode_konsulat: kodeUnik,
+                    nama_rombongan: formKonsulat.nama_rombongan.trim(),
+                    pj_nama: formKonsulat.pj_nama.trim(),
+                    pj_wa: formKonsulat.pj_wa.trim()
+                }]);
+
+            if (error) throw error;
+
+            setIsModalKonsulatBuka(false);
+            setFormKonsulat({ nama_rombongan: '', pj_nama: '', pj_wa: '' });
+            fetchDetailPeriode(selectedPeriodeId);
+        } catch (err) {
+            console.error(err);
+            alert('Gagal menambah rombongan konsulat: ' + err.message);
+        } finally {
+            setIsSavingKonsulat(false);
+        }
+    };
+
+    const handleHapusKonsulat = async (konsulat) => {
+        if (!window.confirm(`Hapus rombongan "${konsulat.nama_rombongan}"? Anggota di dalamnya akan kembali menjadi jalur penjemputan mandiri.`)) return;
+        try {
+            const { error } = await supabase
+                .from('rombongan_konsulat')
+                .delete()
+                .eq('id', konsulat.id);
+
+            if (error) throw error;
+            fetchDetailPeriode(selectedPeriodeId);
+        } catch (err) {
+            alert('Gagal menghapus rombongan.');
+        }
+    };
+
+    // --- Buka Modal Atur Anggota Konsulat ---
+    const bukaModalAturAnggota = (konsulat) => {
+        setKonsulatTerpilih(konsulat);
+        const anggotaSaatIni = dataTiket
+            .filter(t => t.konsulat_id === konsulat.id)
+            .map(t => t.id);
+        setSelectedTiketIds(anggotaSaatIni);
+        setSearchAnggota('');
+        setFilterKelasAnggota('SEMUA');
+        setFilterKotaAnggota('');
+        setIsModalAnggotaBuka(true);
+    };
+
+    const togglePilihAnggota = (tiketId) => {
+        setSelectedTiketIds(prev =>
+            prev.includes(tiketId) ? prev.filter(id => id !== tiketId) : [...prev, tiketId]
+        );
+    };
+
+    const handleSimpanAnggotaKonsulat = async () => {
+        if (!konsulatTerpilih) return;
+        setIsSavingAnggota(true);
+        try {
+            const anggotaLama = dataTiket
+                .filter(t => t.konsulat_id === konsulatTerpilih.id)
+                .map(t => t.id);
+
+            const dilepasIds = anggotaLama.filter(id => !selectedTiketIds.includes(id));
+            const ditambahIds = selectedTiketIds;
+
+            const promises = [];
+            if (dilepasIds.length > 0) {
+                promises.push(
+                    supabase
+                        .from('perpulangan_liburan')
+                        .update({ konsulat_id: null })
+                        .in('id', dilepasIds)
+                );
+            }
+            if (ditambahIds.length > 0) {
+                promises.push(
+                    supabase
+                        .from('perpulangan_liburan')
+                        .update({ konsulat_id: konsulatTerpilih.id })
+                        .in('id', ditambahIds)
+                );
+            }
+
+            await Promise.all(promises);
+            setIsModalAnggotaBuka(false);
+            fetchDetailPeriode(selectedPeriodeId);
+        } catch (err) {
+            console.error(err);
+            alert('Gagal menyimpan anggota rombongan.');
+        } finally {
+            setIsSavingAnggota(false);
+        }
+    };
+
+    // --- Download Kartu QR sebagai PNG ---
+    const handleDownloadQR = async () => {
+        if (!qrPreview) return;
+        try {
+            const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=400x400&margin=16&data=${encodeURIComponent(qrPreview.kode)}`;
+            const response = await fetch(qrUrl);
+            const blob = await response.blob();
+            const imgBitmap = await createImageBitmap(blob);
+
+            const canvas = document.createElement('canvas');
+            canvas.width = 500;
+            canvas.height = 620;
+            const ctx = canvas.getContext('2d');
+
+            // Background putih
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Header badge
+            ctx.fillStyle = qrPreview.tipe === 'KONSULAT' ? '#eff6ff' : '#ecfdf5';
+            ctx.fillRect(0, 0, canvas.width, 75);
+            ctx.fillStyle = qrPreview.tipe === 'KONSULAT' ? '#1d4ed8' : '#047857';
+            ctx.font = 'bold 20px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(
+                qrPreview.tipe === 'KONSULAT' ? 'QR MASTER ROMBONGAN KONSULAT' : 'E-TIKET PERPULANGAN SANTRI',
+                canvas.width / 2,
+                46
+            );
+
+            // Gambar QR
+            ctx.drawImage(imgBitmap, 75, 100, 350, 350);
+
+            // Kode unik
+            ctx.fillStyle = '#111827';
+            ctx.font = 'bold 26px monospace';
+            ctx.fillText(qrPreview.kode, canvas.width / 2, 495);
+
+            // Nama Rombongan / Santri
+            ctx.fillStyle = '#1f2937';
+            ctx.font = 'bold 22px sans-serif';
+            ctx.fillText(qrPreview.judul, canvas.width / 2, 540);
+
+            // Subjudul (PJ / Kelas)
+            ctx.fillStyle = '#6b7280';
+            ctx.font = '16px sans-serif';
+            ctx.fillText(qrPreview.subjudul, canvas.width / 2, 572);
+
+            const link = document.createElement('a');
+            link.download = `QR_${qrPreview.kode}_${qrPreview.judul.replace(/\s+/g, '_')}.png`;
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+        } catch (err) {
+            console.error('Gagal mengunduh QR:', err);
+            alert('Gagal mengunduh gambar QR. Pastikan koneksi internet stabil.');
+        }
+    };
+
+    // --- Ekspor Excel Rekap ---
+    const handleExportExcel = () => {
+        if (filteredTiket.length === 0) return alert('Tidak ada data untuk diekspor.');
+        const rows = filteredTiket.map((t, idx) => ({
+            'No': idx + 1,
+            'Kode Tiket': t.kode_tiket,
+            'Nama Santri': t.nama_santri,
+            'Kelas': t.kelas,
+            'Jenis Kelamin': t.gender,
+            'Kota Asal': t.kota_asal,
+            'Jalur Pulang': t.nama_konsulat || 'Jemput Orang Tua / Mandiri',
+            'Status Terkini': t.status.replace(/_/g, ' '),
+            'Scan Panitia Pulang': t.waktu_scan_panitia_pulang ? new Date(t.waktu_scan_panitia_pulang).toLocaleString('id-ID') : '-',
+            'Scan Security Pulang': t.waktu_scan_security_pulang ? new Date(t.waktu_scan_security_pulang).toLocaleString('id-ID') : '-',
+            'Scan Security Kembali': t.waktu_scan_security_kembali ? new Date(t.waktu_scan_security_kembali).toLocaleString('id-ID') : '-',
+            'Scan Panitia Kembali': t.waktu_scan_panitia_kembali ? new Date(t.waktu_scan_panitia_kembali).toLocaleString('id-ID') : '-',
+            'Keterangan Kembali': t.is_terlambat ? 'TERLAMBAT' : (t.waktu_scan_security_kembali ? 'TEPAT WAKTU' : '-')
+        }));
+
+        const ws = XLSX.utils.json_to_sheet(rows);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Rekap Liburan');
+        const periodeObj = listPeriode.find(p => p.id === selectedPeriodeId);
+        const namaFile = (periodeObj?.nama_periode || 'Liburan').replace(/\s+/g, '_');
+        XLSX.writeFile(wb, `Rekap_${namaFile}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    };
+
+    // --- Helper UI & Statistik ---
+    const stats = {
+        total: dataTiket.length,
+        belumPulang: dataTiket.filter(t => t.status === 'BELUM_PULANG').length,
+        siapPulang: dataTiket.filter(t => t.status === 'SIAP_PULANG').length,
+        sudahPulang: dataTiket.filter(t => t.status === 'SUDAH_PULANG').length,
+        tibaGerbang: dataTiket.filter(t => t.status === 'TIBA_DI_GERBANG').length,
+        sudahKembali: dataTiket.filter(t => t.status === 'SUDAH_KEMBALI').length,
+        terlambat: dataTiket.filter(t => t.is_terlambat).length
+    };
+
+    const daftarKelasUnik = [...new Set(dataTiket.map(t => t.kelas))].filter(k => k !== '-').sort();
+
+    const filteredTiket = dataTiket.filter(t => {
+        const matchSearch =
+            t.nama_santri.toLowerCase().includes(searchQuery.toLowerCase()) ||
+            t.kode_tiket.toLowerCase().includes(searchQuery.toLowerCase()) ||
+            t.kota_asal.toLowerCase().includes(searchQuery.toLowerCase());
+        const matchKelas = filterKelas === 'SEMUA' || t.kelas === filterKelas;
+        const matchStatus = filterStatus === 'SEMUA' || (filterStatus === 'TERLAMBAT' ? t.is_terlambat : t.status === filterStatus);
+        const matchJalur =
+            filterJalur === 'SEMUA' ||
+            (filterJalur === 'KONSULAT' && t.konsulat_id !== null) ||
+            (filterJalur === 'MANDIRI' && t.konsulat_id === null);
+
+        return matchSearch && matchKelas && matchStatus && matchJalur;
+    });
+
+    const getStatusBadge = (status, isTerlambat) => {
+        const badges = {
+            BELUM_PULANG: <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-gray-100 text-gray-600">BELUM PULANG</span>,
+            SIAP_PULANG: <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-amber-100 text-amber-800">SIAP PULANG (LOLOS PANITIA)</span>,
+            SUDAH_PULANG: <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-blue-100 text-blue-800">SUDAH PULANG</span>,
+            TIBA_DI_GERBANG: <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-purple-100 text-purple-800">TIBA DI GERBANG</span>,
+            SUDAH_KEMBALI: <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800">SUDAH KEMBALI</span>
+        };
+        return (
+            <div className="flex flex-wrap items-center gap-1">
+                {badges[status] || <span className="px-2 py-0.5 bg-gray-100 text-gray-700 rounded text-[10px] font-bold">{status}</span>}
+                {isTerlambat && (
+                    <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-red-100 text-red-700">TERLAMBAT</span>
+                )}
+            </div>
+        );
+    };
+
+    const filteredAnggotaModal = dataTiket.filter(t => {
+        const matchNama = t.nama_santri.toLowerCase().includes(searchAnggota.toLowerCase());
+        const matchKelas = filterKelasAnggota === 'SEMUA' || t.kelas === filterKelasAnggota;
+        const matchKota = !filterKotaAnggota.trim() || t.kota_asal.toLowerCase().includes(filterKotaAnggota.toLowerCase());
+        return matchNama && matchKelas && matchKota;
+    });
+
+    const periodeAktifObj = listPeriode.find(p => p.id === selectedPeriodeId);
+
+    return (
+        <div className="animate-fade-in-down p-2 md:p-6 pb-24 max-w-7xl mx-auto">
+            {/* Header & Pemilih Periode */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6">
+                <div>
+                    <h2 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
+                        <Calendar className="text-emerald-600" /> Manajemen Perpulangan Liburan
+                    </h2>
+                    <p className="text-gray-500 text-sm mt-1">
+                        Kontrol QR Code keberangkatan, rombongan konsulat, dan kedatangan pasca liburan.
+                    </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                    {isLoadingPeriode ? (
+                        <div className="px-4 py-2 bg-gray-100 rounded-xl text-sm text-gray-500 flex items-center gap-2">
+                            <Loader2 size={16} className="animate-spin" /> Memuat periode...
+                        </div>
+                    ) : listPeriode.length > 0 && (
+                        <select
+                            value={selectedPeriodeId}
+                            onChange={(e) => setSelectedPeriodeId(e.target.value)}
+                            className="px-4 py-2.5 bg-white border border-gray-300 rounded-xl text-sm font-bold text-gray-800 shadow-sm focus:ring-2 focus:ring-emerald-500"
+                        >
+                            {listPeriode.map(p => (
+                                <option key={p.id} value={p.id}>{p.nama_periode}</option>
+                            ))}
+                        </select>
+                    )}
+
+                    <button
+                        onClick={() => setIsModalPeriodeBuka(true)}
+                        className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-bold flex items-center gap-2 shadow-sm transition-colors"
+                    >
+                        <Plus size={18} /> Periode Baru
+                    </button>
+                </div>
+            </div>
+
+            {/* Empty State jika belum ada periode */}
+            {!isLoadingPeriode && listPeriode.length === 0 ? (
+                <div className="bg-white border border-gray-200 rounded-2xl p-12 text-center shadow-sm">
+                    <Calendar className="w-12 h-12 text-emerald-500 mx-auto mb-3" />
+                    <h3 className="text-lg font-bold text-gray-800">Belum Ada Periode Liburan</h3>
+                    <p className="text-sm text-gray-500 mt-1 mb-5 max-w-md mx-auto">
+                        Buat periode liburan terlebih dahulu untuk menghasilkan tiket QR santri dan mengatur rombongan konsulat.
+                    </p>
+                    <button
+                        onClick={() => setIsModalPeriodeBuka(true)}
+                        className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-bold inline-flex items-center gap-2"
+                    >
+                        <Plus size={18} /> Buat Periode Pertama
+                    </button>
+                </div>
+            ) : periodeAktifObj && (
+                <>
+                    {/* Banner Info Periode & Tombol Generate Tiket */}
+                    <div className="bg-white border border-gray-200 rounded-2xl p-4 md:p-5 mb-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+                        <div className="space-y-1">
+                            <div className="flex items-center gap-2">
+                                <span className="text-base font-black text-gray-800">{periodeAktifObj.nama_periode}</span>
+                                <span className="px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded text-[10px] font-bold">AKTIF</span>
+                            </div>
+                            <div className="text-xs text-gray-500 flex flex-wrap gap-x-4 gap-y-1">
+                                <span>Mulai Pulang: <strong className="text-gray-700">{new Date(periodeAktifObj.tanggal_mulai).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}</strong></span>
+                                <span>Batas Kembali: <strong className="text-red-600">{new Date(periodeAktifObj.batas_kembali).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}</strong></span>
+                            </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2.5">
+                            <button
+                                onClick={() => fetchDetailPeriode(selectedPeriodeId)}
+                                className="px-3.5 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors"
+                            >
+                                <RefreshCw size={14} /> Segarkan
+                            </button>
+                            <button
+                                onClick={handleGenerateTiket}
+                                disabled={isGenerating}
+                                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-2 shadow-sm transition-colors disabled:opacity-50"
+                            >
+                                {isGenerating ? <Loader2 size={15} className="animate-spin" /> : <QrCode size={15} />}
+                                {dataTiket.length === 0 ? 'Generate Tiket Santri Aktif' : 'Sinkronkan Santri Baru'}
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* Kartu Statistik 5 Tahap */}
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
+                        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm">
+                            <div className="text-[11px] font-bold text-gray-400 uppercase">Total Santri</div>
+                            <div className="text-2xl font-black text-gray-800 mt-1">{stats.total}</div>
+                        </div>
+                        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm">
+                            <div className="text-[11px] font-bold text-gray-400 uppercase flex items-center gap-1"><Clock size={12} /> Belum Pulang</div>
+                            <div className="text-2xl font-black text-gray-600 mt-1">{stats.belumPulang}</div>
+                        </div>
+                        <div className="bg-amber-50/70 p-4 rounded-2xl border border-amber-200 shadow-sm">
+                            <div className="text-[11px] font-bold text-amber-700 uppercase flex items-center gap-1"><ClipboardCheck size={12} /> Siap Pulang</div>
+                            <div className="text-2xl font-black text-amber-800 mt-1">{stats.siapPulang}</div>
+                        </div>
+                        <div className="bg-blue-50/70 p-4 rounded-2xl border border-blue-200 shadow-sm">
+                            <div className="text-[11px] font-bold text-blue-700 uppercase flex items-center gap-1"><ShieldCheck size={12} /> Sudah Pulang</div>
+                            <div className="text-2xl font-black text-blue-800 mt-1">{stats.sudahPulang}</div>
+                        </div>
+                        <div className="bg-purple-50/70 p-4 rounded-2xl border border-purple-200 shadow-sm">
+                            <div className="text-[11px] font-bold text-purple-700 uppercase flex items-center gap-1"><Home size={12} /> Tiba Gerbang</div>
+                            <div className="text-2xl font-black text-purple-800 mt-1">{stats.tibaGerbang}</div>
+                        </div>
+                        <div className="bg-emerald-50/70 p-4 rounded-2xl border border-emerald-200 shadow-sm">
+                            <div className="text-[11px] font-bold text-emerald-700 uppercase flex items-center gap-1"><CheckCircle2 size={12} /> Sudah Kembali</div>
+                            <div className="text-2xl font-black text-emerald-800 mt-1">{stats.sudahKembali}</div>
+                            {stats.terlambat > 0 && (
+                                <div className="text-[10px] font-bold text-red-600 mt-0.5 flex items-center gap-1">
+                                    <AlertTriangle size={10} /> {stats.terlambat} Terlambat
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Tab Navigasi */}
+                    <div className="flex bg-gray-100 p-1 rounded-xl mb-6 max-w-md">
+                        <button
+                            onClick={() => setTabAktif('MONITORING')}
+                            className={`flex-1 py-2.5 text-sm font-bold rounded-lg flex justify-center items-center gap-2 transition-all ${tabAktif === 'MONITORING' ? 'bg-white text-emerald-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                        >
+                            <Users size={18} /> Tiket & Status ({dataTiket.length})
+                        </button>
+                        <button
+                            onClick={() => setTabAktif('KONSULAT')}
+                            className={`flex-1 py-2.5 text-sm font-bold rounded-lg flex justify-center items-center gap-2 transition-all ${tabAktif === 'KONSULAT' ? 'bg-white text-emerald-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                        >
+                            <Bus size={18} /> Rombongan Konsulat ({dataKonsulat.length})
+                        </button>
+                    </div>
+
+                    {/* ==================== TAB 1: MONITORING TIKET SANTRI ==================== */}
+                    {tabAktif === 'MONITORING' && (
+                        <div className="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden">
+                            <div className="p-4 border-b border-gray-200 flex flex-col lg:flex-row gap-3 justify-between">
+                                <div className="flex flex-col sm:flex-row flex-wrap gap-2.5 flex-1">
+                                    <div className="relative flex-1 min-w-[200px] max-w-xs">
+                                        <input
+                                            type="text"
+                                            placeholder="Cari nama, kota, kode tiket..."
+                                            value={searchQuery}
+                                            onChange={(e) => setSearchQuery(e.target.value)}
+                                            className="w-full pl-9 pr-4 py-2 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500"
+                                        />
+                                        <Search size={16} className="absolute left-3 top-2.5 text-gray-400" />
+                                    </div>
+                                    <select
+                                        value={filterKelas}
+                                        onChange={(e) => setFilterKelas(e.target.value)}
+                                        className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-sm font-medium text-gray-700"
+                                    >
+                                        <option value="SEMUA">Semua Kelas</option>
+                                        {daftarKelasUnik.map(k => <option key={k} value={k}>Kelas {k}</option>)}
+                                    </select>
+                                    <select
+                                        value={filterJalur}
+                                        onChange={(e) => setFilterJalur(e.target.value)}
+                                        className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-sm font-medium text-gray-700"
+                                    >
+                                        <option value="SEMUA">Semua Jalur</option>
+                                        <option value="KONSULAT">Rombongan Konsulat</option>
+                                        <option value="MANDIRI">Jemput Orang Tua</option>
+                                    </select>
+                                    <select
+                                        value={filterStatus}
+                                        onChange={(e) => setFilterStatus(e.target.value)}
+                                        className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-sm font-medium text-gray-700"
+                                    >
+                                        <option value="SEMUA">Semua Status</option>
+                                        <option value="BELUM_PULANG">Belum Pulang</option>
+                                        <option value="SIAP_PULANG">Siap Pulang</option>
+                                        <option value="SUDAH_PULANG">Sudah Pulang</option>
+                                        <option value="TIBA_DI_GERBANG">Tiba di Gerbang</option>
+                                        <option value="SUDAH_KEMBALI">Sudah Kembali</option>
+                                        <option value="TERLAMBAT">Terlambat Kembali</option>
+                                    </select>
+                                </div>
+
+                                <button
+                                    onClick={handleExportExcel}
+                                    className="px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors"
+                                >
+                                    <FileSpreadsheet size={16} /> Ekspor Excel
+                                </button>
+                            </div>
+
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-sm text-left min-w-[850px]">
+                                    <thead className="text-[11px] text-gray-500 uppercase bg-gray-50 border-b">
+                                        <tr>
+                                            <th className="px-5 py-3.5">Santri & Kelas</th>
+                                            <th className="px-5 py-3.5">Kota Asal</th>
+                                            <th className="px-5 py-3.5">Jalur Perpulangan</th>
+                                            <th className="px-5 py-3.5">Status Terkini</th>
+                                            <th className="px-5 py-3.5 text-right">QR Tiket</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {isLoadingData ? (
+                                            <tr><td colSpan="5" className="py-12 text-center text-gray-500"><Loader2 className="w-7 h-7 animate-spin mx-auto text-emerald-500 mb-2" /> Memuat data...</td></tr>
+                                        ) : filteredTiket.length === 0 ? (
+                                            <tr><td colSpan="5" className="py-10 text-center text-gray-500">Data tidak ditemukan. Klik "Generate Tiket Santri Aktif" jika belum dibuat.</td></tr>
+                                        ) : filteredTiket.slice(0, 100).map((item) => (
+                                            <tr key={item.id} className="border-b border-gray-50 hover:bg-emerald-50/30">
+                                                <td className="px-5 py-3.5">
+                                                    <div className="font-bold text-gray-900">{item.nama_santri}</div>
+                                                    <div className="text-xs text-gray-500 mt-0.5">Kelas {item.kelas} • <span className="font-mono">{item.kode_tiket}</span></div>
+                                                </td>
+                                                <td className="px-5 py-3.5 text-gray-700 font-medium">{item.kota_asal}</td>
+                                                <td className="px-5 py-3.5">
+                                                    {item.nama_konsulat ? (
+                                                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-100 text-xs font-bold">
+                                                            <Bus size={13} /> {item.nama_konsulat}
+                                                        </span>
+                                                    ) : (
+                                                        <span className="text-xs text-gray-500 font-medium">Jemput Orang Tua</span>
+                                                    )}
+                                                </td>
+                                                <td className="px-5 py-3.5">{getStatusBadge(item.status, item.is_terlambat)}</td>
+                                                <td className="px-5 py-3.5 text-right">
+                                                    <button
+                                                        onClick={() => setQrPreview({
+                                                            kode: item.kode_tiket,
+                                                            judul: item.nama_santri,
+                                                            subjudul: `Kelas ${item.kelas} • ${item.kota_asal}`,
+                                                            tipe: 'SANTRI'
+                                                        })}
+                                                        className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                                                    >
+                                                        <QrCode size={14} /> Lihat QR
+                                                    </button>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                                {filteredTiket.length > 100 && (
+                                    <div className="px-5 py-3 bg-gray-50 text-xs text-gray-500 text-center border-t">
+                                        Menampilkan 100 dari {filteredTiket.length} data. Gunakan pencarian/filter untuk menyaring lebih spesifik.
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    )}
+
+                    {/* ==================== TAB 2: ROMBONGAN KONSULAT ==================== */}
+                    {tabAktif === 'KONSULAT' && (
+                        <div className="space-y-4">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-gray-200 shadow-sm">
+                                <div>
+                                    <h3 className="font-bold text-gray-800">Daftar Rombongan Konsulat</h3>
+                                    <p className="text-xs text-gray-500">Satu rombongan menggunakan 1 QR Master untuk scan checklist di Panitia dan Security.</p>
+                                </div>
+                                <button
+                                    onClick={() => setIsModalKonsulatBuka(true)}
+                                    disabled={dataTiket.length === 0}
+                                    className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 shadow-sm disabled:opacity-50"
+                                >
+                                    <Plus size={18} /> Tambah Rombongan
+                                </button>
+                            </div>
+
+                            {dataTiket.length === 0 ? (
+                                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center text-sm text-amber-800 font-medium">
+                                    Klik tombol <b>"Generate Tiket Santri Aktif"</b> di atas terlebih dahulu sebelum menambahkan anggota konsulat.
+                                </div>
+                            ) : dataKonsulat.length === 0 ? (
+                                <div className="bg-white border border-gray-200 rounded-2xl p-10 text-center text-gray-500 text-sm">
+                                    Belum ada rombongan konsulat pada periode ini.
+                                </div>
+                            ) : (
+                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                                    {dataKonsulat.map(k => {
+                                        const anggota = dataTiket.filter(t => t.konsulat_id === k.id);
+                                        const siapPulangCount = anggota.filter(a => a.status === 'SIAP_PULANG').length;
+                                        const sudahPulangCount = anggota.filter(a => ['SUDAH_PULANG', 'TIBA_DI_GERBANG', 'SUDAH_KEMBALI'].includes(a.status)).length;
+                                        const sudahKembaliCount = anggota.filter(a => a.status === 'SUDAH_KEMBALI').length;
+
+                                        return (
+                                            <div key={k.id} className="bg-white border border-gray-200 rounded-2xl p-5 shadow-sm flex flex-col justify-between hover:border-emerald-300 transition-colors">
+                                                <div>
+                                                    <div className="flex items-start justify-between gap-2 mb-3">
+                                                        <div>
+                                                            <span className="text-[10px] font-mono font-black px-2 py-0.5 bg-blue-50 text-blue-700 rounded border border-blue-100">
+                                                                {k.kode_konsulat}
+                                                            </span>
+                                                            <h4 className="font-black text-gray-800 text-lg mt-1.5">{k.nama_rombongan}</h4>
+                                                        </div>
+                                                        <button
+                                                            onClick={() => handleHapusKonsulat(k)}
+                                                            className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                                                            title="Hapus Rombongan"
+                                                        >
+                                                            <Trash2 size={16} />
+                                                        </button>
+                                                    </div>
+
+                                                    <div className="text-xs text-gray-600 space-y-1 mb-4">
+                                                        <div>PJ / Koordinator: <strong>{k.pj_nama || '-'}</strong></div>
+                                                        {k.pj_wa && <div className="flex items-center gap-1 text-gray-500"><Phone size={12} /> {k.pj_wa}</div>}
+                                                    </div>
+
+                                                    <div className="bg-gray-50 rounded-xl p-3 border border-gray-100 grid grid-cols-3 gap-2 text-center mb-4">
+                                                        <div>
+                                                            <div className="text-[10px] font-bold text-gray-400 uppercase">Total</div>
+                                                            <div className="text-base font-black text-gray-800">{anggota.length}</div>
+                                                        </div>
+                                                        <div>
+                                                            <div className="text-[10px] font-bold text-amber-600 uppercase">Siap/Keluar</div>
+                                                            <div className="text-base font-black text-blue-700">{siapPulangCount + sudahPulangCount}</div>
+                                                        </div>
+                                                        <div>
+                                                            <div className="text-[10px] font-bold text-emerald-600 uppercase">Kembali</div>
+                                                            <div className="text-base font-black text-emerald-700">{sudahKembaliCount}</div>
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-gray-100">
+                                                    <button
+                                                        onClick={() => bukaModalAturAnggota(k)}
+                                                        className="py-2 px-3 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                                                    >
+                                                        <UserPlus size={14} /> Atur Anggota
+                                                    </button>
+                                                    <button
+                                                        onClick={() => setQrPreview({
+                                                            kode: k.kode_konsulat,
+                                                            judul: k.nama_rombongan,
+                                                            subjudul: `PJ: ${k.pj_nama || '-'} (${anggota.length} Santri)`,
+                                                            tipe: 'KONSULAT'
+                                                        })}
+                                                        className="py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                                                    >
+                                                        <QrCode size={14} /> QR Master
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </>
+            )}
+
+            {/* ==================== MODAL BUAT PERIODE BARU ==================== */}
+            {isModalPeriodeBuka && createPortal(
+                <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-sm" onClick={() => setIsModalPeriodeBuka(false)}>
+                    <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden" onClick={(e) => e.stopPropagation()}>
+                        <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-gray-50">
+                            <h3 className="font-bold text-gray-800 text-lg">Buat Periode Liburan</h3>
+                            <button onClick={() => setIsModalPeriodeBuka(false)} className="text-gray-400 hover:text-gray-700"><X size={20} /></button>
+                        </div>
+                        <form onSubmit={handleSimpanPeriode} className="p-6 space-y-4">
+                            <div>
+                                <label className="block text-sm font-bold text-gray-700 mb-1">Nama Periode Liburan <span className="text-red-500">*</span></label>
+                                <input
+                                    type="text"
+                                    required
+                                    placeholder="Contoh: Libur Semester Ganjil 2026"
+                                    value={formPeriode.nama_periode}
+                                    onChange={(e) => setFormPeriode({ ...formPeriode, nama_periode: e.target.value })}
+                                    className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-bold text-gray-700 mb-1">Jadwal Mulai Perpulangan <span className="text-red-500">*</span></label>
+                                <input
+                                    type="datetime-local"
+                                    required
+                                    value={formPeriode.tanggal_mulai}
+                                    onChange={(e) => setFormPeriode({ ...formPeriode, tanggal_mulai: e.target.value })}
+                                    className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-bold text-gray-700 mb-1">Batas Waktu Kembali ke Pondok <span className="text-red-500">*</span></label>
+                                <input
+                                    type="datetime-local"
+                                    required
+                                    value={formPeriode.batas_kembali}
+                                    onChange={(e) => setFormPeriode({ ...formPeriode, batas_kembali: e.target.value })}
+                                    className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500"
+                                />
+                                <p className="text-[11px] text-gray-500 mt-1">Santri yang tiba di gerbang melewati waktu ini otomatis ditandai Terlambat.</p>
+                            </div>
+                            <div className="pt-2 flex justify-end gap-2">
+                                <button type="button" onClick={() => setIsModalPeriodeBuka(false)} className="px-4 py-2 text-sm font-bold text-gray-600 hover:bg-gray-100 rounded-xl">Batal</button>
+                                <button type="submit" disabled={isSavingPeriode} className="px-5 py-2 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl disabled:opacity-50">
+                                    {isSavingPeriode ? 'Menyimpan...' : 'Simpan Periode'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>,
+                document.body
+            )}
+
+            {/* ==================== MODAL TAMBAH KONSULAT ==================== */}
+            {isModalKonsulatBuka && createPortal(
+                <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-sm" onClick={() => setIsModalKonsulatBuka(false)}>
+                    <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden" onClick={(e) => e.stopPropagation()}>
+                        <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-gray-50">
+                            <h3 className="font-bold text-gray-800 text-lg">Tambah Rombongan Konsulat</h3>
+                            <button onClick={() => setIsModalKonsulatBuka(false)} className="text-gray-400 hover:text-gray-700"><X size={20} /></button>
+                        </div>
+                        <form onSubmit={handleSimpanKonsulat} className="p-6 space-y-4">
+                            <div>
+                                <label className="block text-sm font-bold text-gray-700 mb-1">Nama Rombongan / Bus <span className="text-red-500">*</span></label>
+                                <input
+                                    type="text"
+                                    required
+                                    placeholder="Contoh: Konsulat Jakarta - Bus 1"
+                                    value={formKonsulat.nama_rombongan}
+                                    onChange={(e) => setFormKonsulat({ ...formKonsulat, nama_rombongan: e.target.value })}
+                                    className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-bold text-gray-700 mb-1">Nama Koordinator / PJ</label>
+                                <input
+                                    type="text"
+                                    placeholder="Contoh: Ustadz Ahmad / Pak Budi"
+                                    value={formKonsulat.pj_nama}
+                                    onChange={(e) => setFormKonsulat({ ...formKonsulat, pj_nama: e.target.value })}
+                                    className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-bold text-gray-700 mb-1">Nomor WhatsApp PJ</label>
+                                <input
+                                    type="text"
+                                    placeholder="Contoh: 081234567890"
+                                    value={formKonsulat.pj_wa}
+                                    onChange={(e) => setFormKonsulat({ ...formKonsulat, pj_wa: e.target.value })}
+                                    className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm font-mono focus:ring-2 focus:ring-emerald-500"
+                                />
+                            </div>
+                            <div className="pt-2 flex justify-end gap-2">
+                                <button type="button" onClick={() => setIsModalKonsulatBuka(false)} className="px-4 py-2 text-sm font-bold text-gray-600 hover:bg-gray-100 rounded-xl">Batal</button>
+                                <button type="submit" disabled={isSavingKonsulat} className="px-5 py-2 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl disabled:opacity-50">
+                                    {isSavingKonsulat ? 'Menyimpan...' : 'Buat Rombongan'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>,
+                document.body
+            )}
+
+            {/* ==================== MODAL ATUR ANGGOTA KONSULAT ==================== */}
+            {isModalAnggotaBuka && konsulatTerpilih && createPortal(
+                <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-sm" onClick={() => setIsModalAnggotaBuka(false)}>
+                    <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[88vh]" onClick={(e) => e.stopPropagation()}>
+                        <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-gray-50">
+                            <div>
+                                <h3 className="font-bold text-gray-800 text-lg">Anggota: {konsulatTerpilih.nama_rombongan}</h3>
+                                <p className="text-xs text-gray-500">Terpilih: <strong className="text-emerald-700">{selectedTiketIds.length} Santri</strong></p>
+                            </div>
+                            <button onClick={() => setIsModalAnggotaBuka(false)} className="text-gray-400 hover:text-gray-700"><X size={20} /></button>
+                        </div>
+
+                        {/* Filter Pencarian Anggota */}
+                        <div className="p-4 border-b border-gray-100 bg-gray-50/50 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            <div className="relative">
+                                <input
+                                    type="text"
+                                    placeholder="Cari nama santri..."
+                                    value={searchAnggota}
+                                    onChange={(e) => setSearchAnggota(e.target.value)}
+                                    className="w-full pl-8 pr-3 py-2 bg-white border border-gray-200 rounded-xl text-xs"
+                                />
+                                <Search size={14} className="absolute left-2.5 top-2.5 text-gray-400" />
+                            </div>
+                            <select
+                                value={filterKelasAnggota}
+                                onChange={(e) => setFilterKelasAnggota(e.target.value)}
+                                className="px-3 py-2 bg-white border border-gray-200 rounded-xl text-xs font-medium"
+                            >
+                                <option value="SEMUA">Semua Kelas</option>
+                                {daftarKelasUnik.map(k => <option key={k} value={k}>Kelas {k}</option>)}
+                            </select>
+                            <div className="relative">
+                                <input
+                                    type="text"
+                                    placeholder="Filter kota asal..."
+                                    value={filterKotaAnggota}
+                                    onChange={(e) => setFilterKotaAnggota(e.target.value)}
+                                    className="w-full pl-8 pr-3 py-2 bg-white border border-gray-200 rounded-xl text-xs"
+                                />
+                                <MapPin size={14} className="absolute left-2.5 top-2.5 text-gray-400" />
+                            </div>
+                        </div>
+
+                        <div className="p-4 overflow-y-auto flex-1 space-y-1.5">
+                            {filteredAnggotaModal.map(santri => {
+                                const isChecked = selectedTiketIds.includes(santri.id);
+                                const diKonsulatLain = santri.konsulat_id && santri.konsulat_id !== konsulatTerpilih.id;
+                                return (
+                                    <label
+                                        key={santri.id}
+                                        className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-colors ${isChecked ? 'bg-emerald-50 border-emerald-300' : 'bg-white border-gray-100 hover:bg-gray-50'}`}
+                                    >
+                                        <div className="flex items-center gap-3">
+                                            <input
+                                                type="checkbox"
+                                                checked={isChecked}
+                                                onChange={() => togglePilihAnggota(santri.id)}
+                                                className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500"
+                                            />
+                                            <div>
+                                                <div className="font-bold text-sm text-gray-800">{santri.nama_santri}</div>
+                                                <div className="text-[11px] text-gray-500">Kelas {santri.kelas} • Asal: <b>{santri.kota_asal}</b></div>
+                                            </div>
+                                        </div>
+                                        {diKonsulatLain && !isChecked && (
+                                            <span className="text-[10px] font-bold px-2 py-0.5 bg-amber-100 text-amber-800 rounded">
+                                                Di: {santri.nama_konsulat}
+                                            </span>
+                                        )}
+                                    </label>
+                                );
+                            })}
+                        </div>
+
+                        <div className="px-6 py-4 border-t border-gray-100 bg-gray-50 flex justify-end gap-2">
+                            <button onClick={() => setIsModalAnggotaBuka(false)} className="px-4 py-2 text-sm font-bold text-gray-600 hover:bg-gray-200 rounded-xl">Batal</button>
+                            <button
+                                onClick={handleSimpanAnggotaKonsulat}
+                                disabled={isSavingAnggota}
+                                className="px-5 py-2 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl disabled:opacity-50"
+                            >
+                                {isSavingAnggota ? 'Menyimpan...' : `Simpan Anggota (${selectedTiketIds.length})`}
+                            </button>
+                        </div>
+                    </div>
+                </div>,
+                document.body
+            )}
+
+            {/* ==================== MODAL PREVIEW & DOWNLOAD QR ==================== */}
+            {qrPreview && createPortal(
+                <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-gray-900/70 backdrop-blur-sm" onClick={() => setQrPreview(null)}>
+                    <div className="bg-white rounded-3xl shadow-2xl w-full max-w-sm overflow-hidden text-center" onClick={(e) => e.stopPropagation()}>
+                        <div className={`px-6 py-4 border-b flex items-center justify-between ${qrPreview.tipe === 'KONSULAT' ? 'bg-blue-50 border-blue-100' : 'bg-emerald-50 border-emerald-100'}`}>
+                            <span className={`text-xs font-black uppercase tracking-wider ${qrPreview.tipe === 'KONSULAT' ? 'text-blue-700' : 'text-emerald-700'}`}>
+                                {qrPreview.tipe === 'KONSULAT' ? 'QR Master Konsulat' : 'E-Tiket Santri'}
+                            </span>
+                            <button onClick={() => setQrPreview(null)} className="text-gray-400 hover:text-gray-700"><X size={20} /></button>
+                        </div>
+                        <div className="p-6">
+                            <div className="bg-white p-4 rounded-2xl border-2 border-dashed border-gray-200 inline-block mb-4">
+                                <img
+                                    src={`https://api.qrserver.com/v1/create-qr-code/?size=250x250&margin=10&data=${encodeURIComponent(qrPreview.kode)}`}
+                                    alt={qrPreview.kode}
+                                    className="w-52 h-52 mx-auto"
+                                />
+                            </div>
+                            <div className="font-mono font-black text-xl text-gray-900 tracking-wider">{qrPreview.kode}</div>
+                            <div className="font-bold text-base text-gray-800 mt-1">{qrPreview.judul}</div>
+                            <div className="text-xs text-gray-500 mt-0.5">{qrPreview.subjudul}</div>
+
+                            <button
+                                onClick={handleDownloadQR}
+                                className="mt-6 w-full py-3 bg-gray-900 hover:bg-gray-800 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-colors"
+                            >
+                                <Download size={16} /> Unduh Gambar QR (PNG)
+                            </button>
+                        </div>
+                    </div>
+                </div>,
+                document.body
+            )}
+        </div>
+    );
+};
+
+export default ManajemenLiburan;
