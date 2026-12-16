@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Users, Search, Plus, Edit, Trash2, Shield, KeyRound, X, UploadCloud, Download, FileSpreadsheet, Loader2, ChevronUp, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Users, Search, Plus, Edit, Trash2, Shield, X, UploadCloud, Download, FileSpreadsheet, Loader2, ChevronUp, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { supabase } from '../../services/supabaseClient';
 import * as XLSX from 'xlsx';
 
@@ -118,7 +118,6 @@ const ManajemenUser = () => {
         setIsSubmitting(true);
         try {
             if (isEditMode) {
-                // UPDATE DATA
                 const { error: errUpdate } = await supabase
                     .from('users')
                     .update({
@@ -129,7 +128,6 @@ const ManajemenUser = () => {
 
                 if (errUpdate) throw errUpdate;
 
-                // Reset kelas lama lalu pasang ke kelas baru jika Walikelas
                 await supabase.from('kelas').update({ wali_kelas_id: null }).eq('wali_kelas_id', editUserId);
                 if (formUser.role === 'WALIKELAS' && formUser.kelas_id) {
                     await supabase.from('kelas').update({ wali_kelas_id: editUserId }).eq('id', formUser.kelas_id);
@@ -137,7 +135,6 @@ const ManajemenUser = () => {
 
                 alert("Data akun berhasil diperbarui!");
             } else {
-                // CREATE DATA (Auth + Tabel Users)
                 const emailSistem = `${formUser.username}@pondok.local`;
                 const { data: authData, error: authError } = await supabase.auth.signUp({
                     email: emailSistem,
@@ -182,7 +179,6 @@ const ManajemenUser = () => {
 
         if (isConfirm) {
             try {
-                // Menghapus dari profil publik (Supabase Auth API via client dibatasi)
                 const { error } = await supabase.from('users').delete().eq('id', id);
                 if (error) throw error;
 
@@ -253,6 +249,7 @@ const ManajemenUser = () => {
                     if (roleMentah.includes('WALI') || roleMentah.includes('WK')) finalRole = 'WALIKELAS';
                     else if (roleMentah.includes('SEKRETARIS') || roleMentah.includes('MUDIR')) finalRole = 'SEKRETARIS_MUDIR';
                     else if (roleMentah.includes('KLINIK') || roleMentah.includes('KESEHATAN') || roleMentah.includes('UKS') || roleMentah.includes('MEDIS')) finalRole = 'KLINIK';
+                    else if (roleMentah.includes('PANITIA') || roleMentah.includes('LIBURAN')) finalRole = 'PANITIA_LIBURAN';
                     else if (roleMentah.includes('SANTRI') || roleMentah.includes('PENGASUHAN') || roleMentah.includes('ASRAMA')) finalRole = 'KESANTRIAN';
                     else if (roleMentah.includes('SECURITY') || roleMentah.includes('SATPAM') || roleMentah.includes('GERBANG') || roleMentah.includes('KEAMANAN')) finalRole = 'SECURITY';
                     else if (roleMentah.includes('ADMIN')) finalRole = 'ADMIN';
@@ -368,8 +365,13 @@ const ManajemenUser = () => {
 
     const getRoleBadge = (role) => {
         const config = {
-            'ADMIN': 'bg-gray-800 text-white', 'WALIKELAS': 'bg-blue-100 text-blue-700 border-blue-200', 'SEKRETARIS_MUDIR': 'bg-purple-100 text-purple-700 border-purple-200',
-            'KESANTRIAN': 'bg-amber-100 text-amber-700 border-amber-200', 'SECURITY': 'bg-slate-100 text-slate-700 border-slate-200', 'KLINIK': 'bg-red-100 text-red-700 border-red-200',
+            'ADMIN': 'bg-gray-800 text-white',
+            'WALIKELAS': 'bg-blue-100 text-blue-700 border-blue-200',
+            'SEKRETARIS_MUDIR': 'bg-purple-100 text-purple-700 border-purple-200',
+            'KESANTRIAN': 'bg-amber-100 text-amber-700 border-amber-200',
+            'PANITIA_LIBURAN': 'bg-teal-100 text-teal-800 border-teal-200',
+            'SECURITY': 'bg-slate-100 text-slate-700 border-slate-200',
+            'KLINIK': 'bg-red-100 text-red-700 border-red-200',
         };
         return config[role] || 'bg-gray-100 text-gray-700';
     };
@@ -422,7 +424,7 @@ const ManajemenUser = () => {
                 <div className="mb-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div>
                         <h2 className="text-2xl font-bold text-gray-800 flex items-center gap-2"><Users className="text-emerald-600" /> Manajemen User</h2>
-                        <p className="text-gray-500 text-sm mt-1">Kelola akun staf, guru, dan hak akses sistem.</p>
+                        <p className="text-gray-500 text-sm mt-1">Kelola akun staf, guru, kepanitiaan, dan hak akses sistem.</p>
                     </div>
                     <div className="flex items-center gap-3">
                         <button onClick={fetchUsers} className="bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 px-4 py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-sm hidden md:flex">
@@ -449,6 +451,7 @@ const ManajemenUser = () => {
                         <option value="SEKRETARIS_MUDIR">Sekretaris Mudir</option>
                         <option value="KLINIK">Klinik Pusat</option>
                         <option value="KESANTRIAN">Kesantrian</option>
+                        <option value="PANITIA_LIBURAN">Panitia Liburan</option>
                         <option value="SECURITY">Security</option>
                     </select>
                 </div>
@@ -521,7 +524,7 @@ const ManajemenUser = () => {
                         <div className="p-6 space-y-4">
                             <div>
                                 <label className="block text-sm font-bold text-gray-700 mb-1.5">Nama Lengkap / Instansi <span className="text-red-500">*</span></label>
-                                <input type="text" value={formUser.nama} onChange={(e) => setFormUser({ ...formUser, nama: e.target.value })} placeholder="Contoh: Ustadz Budi / Pos Gerbang 1" className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm" />
+                                <input type="text" value={formUser.nama} onChange={(e) => setFormUser({ ...formUser, nama: e.target.value })} placeholder="Contoh: Ustadz Budi / Panitia Putra 1" className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm" />
                             </div>
 
                             <div className="grid grid-cols-2 gap-4">
@@ -560,6 +563,7 @@ const ManajemenUser = () => {
                                     <option value="SEKRETARIS_MUDIR">Sekretaris Mudir</option>
                                     <option value="KLINIK">Klinik Pusat</option>
                                     <option value="KESANTRIAN">Kesantrian</option>
+                                    <option value="PANITIA_LIBURAN">Panitia Liburan</option>
                                     <option value="SECURITY">Security</option>
                                 </select>
                             </div>

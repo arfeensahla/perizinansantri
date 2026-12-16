@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useContext } from 'react';
 import { createPortal } from 'react-dom';
-import { Users, Search, CheckCircle, Clock, AlertTriangle, History, MapPin, Phone, Loader2, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, XCircle, FileText, Edit3, Save, CheckCircle2 } from 'lucide-react';
+import { Users, Search, CheckCircle, Clock, AlertTriangle, History, MapPin, Phone, Loader2, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, XCircle, FileText, Edit3, Save } from 'lucide-react';
 import { supabase } from '../../services/supabaseClient';
 import { AuthContext } from '../../App';
 
@@ -62,7 +62,7 @@ const KelasSaya = () => {
 
     const fetchDataSantri = async (idKelas) => {
         try {
-            // 1. Ambil Profil Santri
+            // 1. Ambil Profil Santri Aktif
             const { data: santriData, error: santriErr } = await supabase
                 .from('santri')
                 .select(`
@@ -70,6 +70,7 @@ const KelasSaya = () => {
                     nama_lengkap,
                     kota_asal,
                     nomor_wa_wali,
+                    status_santri,
                     kelas ( nama_kelas )
                 `)
                 .eq('kelas_id', idKelas)
@@ -77,7 +78,10 @@ const KelasSaya = () => {
 
             if (santriErr) throw santriErr;
 
-            const santriIds = santriData.map(s => s.id);
+            const santriAktif = (santriData || []).filter(
+                s => !s.status_santri || s.status_santri === 'AKTIF'
+            );
+            const santriIds = santriAktif.map(s => s.id);
 
             // 2. Ambil seluruh data perizinan santri untuk menghitung status aktif dan rekam jejak semester
             let activeIzinMap = {};
@@ -115,7 +119,7 @@ const KelasSaya = () => {
                 : new Date(tahunIni, 0, 1).getTime();
 
             // 3. Gabungkan Data & Hitung Statistik Per Semester
-            const formattedData = santriData.map(item => {
+            const formattedData = santriAktif.map(item => {
                 const riwayatSantri = historyData.filter(
                     h => h.santri_id === item.id &&
                         ['DISETUJUI', 'DI_LUAR', 'TERLAMBAT', 'SELESAI'].includes(h.status) &&

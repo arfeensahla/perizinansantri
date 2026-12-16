@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { History, ArrowRightFromLine, ArrowLeftToLine, Search, Loader2, ShieldCheck, ClipboardCheck, Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
+import { History, ArrowRightFromLine, ArrowLeftToLine, Search, Loader2, ShieldCheck, ClipboardCheck, Calendar, ChevronLeft, ChevronRight, Bus } from 'lucide-react';
 import { supabase } from '../../services/supabaseClient';
 
 const RiwayatScan = ({ menuContext }) => {
-    const isPosKesantrian = menuContext?.includes('Kesantrian');
+    const isPosPanitia = menuContext?.includes('Panitia');
+    const isPosKesantrian = menuContext?.includes('Kesantrian') || isPosPanitia;
 
+    const [kategoriLog, setKategoriLog] = useState(isPosPanitia ? 'LIBURAN' : 'REGULER'); // 'REGULER' | 'LIBURAN'
     const [tabAktif, setTabAktif] = useState('KELUAR');
     const [kataKunci, setKataKunci] = useState('');
 
@@ -20,14 +22,24 @@ const RiwayatScan = ({ menuContext }) => {
     const [itemsPerPage, setItemsPerPage] = useState(10);
 
     useEffect(() => {
-        fetchRiwayatScan();
-    }, [tabAktif, menuContext, tanggalPilih]);
+        if (isPosPanitia) setKategoriLog('LIBURAN');
+    }, [isPosPanitia]);
 
-    // Reset halaman ke 1 jika tab, tanggal, atau kata kunci berubah
+    useEffect(() => {
+        if (kategoriLog === 'LIBURAN') {
+            fetchRiwayatLiburan();
+        } else {
+            fetchRiwayatScan();
+        }
+    }, [kategoriLog, tabAktif, menuContext, tanggalPilih]);
+
     useEffect(() => {
         setCurrentPage(1);
-    }, [tabAktif, kataKunci, tanggalPilih, itemsPerPage]);
+    }, [kategoriLog, tabAktif, kataKunci, tanggalPilih, itemsPerPage]);
 
+    // ==========================================
+    // 1. RIWAYAT IZIN REGULER
+    // ==========================================
     const fetchRiwayatScan = async () => {
         setIsLoading(true);
         setErrorMsg('');
@@ -146,10 +158,102 @@ const RiwayatScan = ({ menuContext }) => {
         }
     };
 
+    // ==========================================
+    // 2. RIWAYAT PERPULANGAN & KEDATANGAN LIBURAN
+    // ==========================================
+    const fetchRiwayatLiburan = async () => {
+        setIsLoading(true);
+        setErrorMsg('');
+        try {
+            const targetDate = new Date(tanggalPilih);
+            targetDate.setHours(0, 0, 0, 0);
+            const targetDateStr = targetDate.toDateString();
+
+            const [tiketRes, usersRes] = await Promise.all([
+                supabase
+                    .from('perpulangan_liburan')
+                    .select(`
+                        id, kode_tiket, status, is_terlambat,
+                        waktu_scan_panitia_pulang, panitia_pulang_id,
+                        waktu_scan_security_pulang, security_pulang_id,
+                        waktu_scan_security_kembali, security_kembali_id,
+                        waktu_scan_panitia_kembali, panitia_kembali_id,
+                        santri ( nama_lengkap, kelas (nama_kelas) ),
+                        rombongan_konsulat ( nama_rombongan )
+                    `),
+                supabase.from('users').select('id, nama_lengkap')
+            ]);
+
+            if (tiketRes.error) throw tiketRes.error;
+
+            const userMap = {};
+            (usersRes.data || []).forEach(u => { userMap[u.id] = u.nama_lengkap; });
+
+            let formattedHistory = [];
+
+            (tiketRes.data || []).forEach(item => {
+                const nama = item.santri?.nama_lengkap || 'Unknown';
+                const kelas = item.santri?.kelas?.nama_kelas || '-';
+                const jalur = item.rombongan_konsulat?.nama_rombongan
+                    ? `KONSULAT: ${item.rombongan_konsulat.nama_rombongan}`
+                    : 'LIBURAN (JEMPUT WALI)';
+
+                const waktuKeluar = isPosKesantrian ? item.waktu_scan_panitia_pulang : item.waktu_scan_security_pulang;
+                const petugasKeluarId = isPosKesantrian ? item.panitia_pulang_id : item.security_pulang_id;
+
+                const waktuMasuk = isPosKesantrian ? item.waktu_scan_panitia_kembali : item.waktu_scan_security_kembali;
+                const petugasMasukId = isPosKesantrian ? item.panitia_kembali_id : item.security_kembali_id;
+
+                if (tabAktif === 'KELUAR' && waktuKeluar) {
+                    const tglKeluar = new Date(waktuKeluar);
+                    if (tglKeluar.toDateString() === targetDateStr) {
+                        formattedHistory.push({
+                            id: `${item.id}-lbr-keluar`,
+                            waktuRaw: tglKeluar.getTime(),
+                            waktu: tglKeluar.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+                            nama,
+                            kelas,
+                            jenis: jalur,
+                            tipe: 'KELUAR',
+                            status: isPosKesantrian ? 'SIAP PULANG' : 'SUDAH PULANG',
+                            petugas: userMap[petugasKeluarId] || (isPosKesantrian ? 'Panitia Liburan' : 'Security Gerbang')
+                        });
+                    }
+                }
+
+                if (tabAktif === 'MASUK' && waktuMasuk) {
+                    const tglMasuk = new Date(waktuMasuk);
+                    if (tglMasuk.toDateString() === targetDateStr) {
+                        formattedHistory.push({
+                            id: `${item.id}-lbr-masuk`,
+                            waktuRaw: tglMasuk.getTime(),
+                            waktu: tglMasuk.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+                            nama,
+                            kelas,
+                            jenis: jalur,
+                            tipe: 'MASUK',
+                            status: item.is_terlambat ? 'TERLAMBAT' : 'TEPAT_WAKTU',
+                            petugas: userMap[petugasMasukId] || (isPosKesantrian ? 'Panitia Liburan' : 'Security Gerbang')
+                        });
+                    }
+                }
+            });
+
+            formattedHistory.sort((a, b) => b.waktuRaw - a.waktuRaw);
+            setRiwayatData(formattedHistory);
+        } catch (error) {
+            console.error("Gagal menarik riwayat liburan:", error);
+            setErrorMsg("Gagal memuat riwayat pemindaian liburan.");
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
     // --- LOGIKA FILTER & PAGINATION DATA TAMPIL ---
     const dataFiltered = riwayatData.filter(item =>
         item.nama.toLowerCase().includes(kataKunci.toLowerCase()) ||
         item.kelas.toLowerCase().includes(kataKunci.toLowerCase()) ||
+        item.jenis.toLowerCase().includes(kataKunci.toLowerCase()) ||
         item.petugas.toLowerCase().includes(kataKunci.toLowerCase())
     );
 
@@ -162,7 +266,6 @@ const RiwayatScan = ({ menuContext }) => {
         return tanggalPilih === getTodayString() ? `HARI INI • ${formatStr}` : formatStr;
     };
 
-    // --- KOMPONEN KONTROL PAGINATION COMPACT ---
     const PaginationCompact = () => {
         if (dataFiltered.length === 0) return null;
         const startItem = (currentPage - 1) * itemsPerPage + 1;
@@ -207,23 +310,41 @@ const RiwayatScan = ({ menuContext }) => {
 
     return (
         <div className="animate-fade-in-down p-2 md:p-6 pb-24 max-w-md mx-auto">
-            <div className="mb-6 text-center">
+            <div className="mb-5 text-center">
                 <h2 className="text-2xl font-black text-gray-800 flex items-center justify-center gap-2">
                     {isPosKesantrian ? <ClipboardCheck size={28} className="text-amber-600" /> : <History size={28} className="text-gray-700" />}
-                    {isPosKesantrian ? 'Riwayat Kesantrian' : 'Riwayat Gerbang'}
+                    {isPosPanitia ? 'Riwayat Panitia Liburan' : (isPosKesantrian ? 'Riwayat Kesantrian' : 'Riwayat Gerbang')}
                 </h2>
                 <p className="text-gray-500 text-sm mt-1">
-                    {isPosKesantrian ? 'Catatan mutasi & pengecekan Pos Kesantrian.' : 'Buku mutasi digital Pos Keamanan.'}
+                    {isPosPanitia ? 'Catatan pemeriksaan perpulangan & kedatangan liburan.' : (isPosKesantrian ? 'Catatan mutasi & pengecekan Pos Kesantrian.' : 'Buku mutasi digital Pos Keamanan.')}
                 </p>
                 <p className="text-[10px] font-bold text-gray-400 mt-2 uppercase tracking-wider">{formatTanggalTampil()}</p>
             </div>
 
+            {/* Pengalih Kategori: Izin Reguler vs Liburan (Disembunyikan jika akun khusus Panitia Liburan) */}
+            {!isPosPanitia && (
+                <div className="flex bg-emerald-50/70 border border-emerald-200 p-1 rounded-xl mb-4">
+                    <button
+                        onClick={() => setKategoriLog('REGULER')}
+                        className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${kategoriLog === 'REGULER' ? 'bg-white text-emerald-700 shadow-sm' : 'text-emerald-700/70 hover:text-emerald-800'}`}
+                    >
+                        Izin Reguler
+                    </button>
+                    <button
+                        onClick={() => setKategoriLog('LIBURAN')}
+                        className={`flex-1 py-2 text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 transition-all ${kategoriLog === 'LIBURAN' ? 'bg-white text-blue-700 shadow-sm' : 'text-emerald-700/70 hover:text-emerald-800'}`}
+                    >
+                        <Bus size={14} /> Perpulangan Liburan
+                    </button>
+                </div>
+            )}
+
             {/* Toolbar Pencarian & Filter Tanggal */}
-            <div className="flex flex-col sm:flex-row gap-3 mb-6">
+            <div className="flex flex-col sm:flex-row gap-3 mb-4">
                 <div className="relative flex-1">
                     <input
                         type="text"
-                        placeholder="Cari santri, kelas, petugas..."
+                        placeholder="Cari santri, kelas, konsulat, petugas..."
                         value={kataKunci}
                         onChange={(e) => setKataKunci(e.target.value)}
                         className="w-full pl-10 pr-4 py-2.5 bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-gray-800 shadow-sm text-sm"
@@ -242,7 +363,7 @@ const RiwayatScan = ({ menuContext }) => {
                 </div>
             </div>
 
-            {/* Tab Navigasi */}
+            {/* Tab Navigasi Keluar / Masuk */}
             <div className="flex bg-gray-200 p-1 rounded-xl mb-4">
                 <button
                     onClick={() => setTabAktif('KELUAR')}
@@ -287,7 +408,7 @@ const RiwayatScan = ({ menuContext }) => {
                                 </div>
 
                                 <div className="mt-2.5 flex items-center justify-between">
-                                    <span className={`px-2 py-1 rounded text-[9px] font-black tracking-wider uppercase ${item.status === 'VALID' || item.status === 'TEPAT_WAKTU'
+                                    <span className={`px-2 py-1 rounded text-[9px] font-black tracking-wider uppercase ${['VALID', 'TEPAT_WAKTU', 'SIAP PULANG', 'SUDAH PULANG'].includes(item.status)
                                         ? 'bg-emerald-100 text-emerald-700'
                                         : item.status.includes('Rujukan')
                                             ? 'bg-blue-100 text-blue-700'
@@ -307,9 +428,7 @@ const RiwayatScan = ({ menuContext }) => {
                 )}
             </div>
 
-            {/* Pagination Controls dipanggil di bawah daftar */}
             <PaginationCompact />
-
         </div>
     );
 };

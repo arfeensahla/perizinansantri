@@ -30,6 +30,7 @@ import Monitoring from './pages/sekretaris/Monitoring';
 
 import DashboardKesantrian from './pages/operasional/DashboardKesantrian';
 import MonitoringKesantrian from './pages/operasional/MonitoringKesantrian';
+import MonitoringLiburan from './pages/operasional/MonitoringLiburan';
 import ScanQR from './pages/operasional/ScanQR';
 import RiwayatScan from './pages/operasional/RiwayatScan';
 
@@ -102,9 +103,10 @@ const MainLayout = () => {
     const getMenusByRole = (role) => {
         switch (role) {
             case 'ADMIN': return ['Dashboard', 'Rekap Kehadiran', 'Perpulangan Liburan', 'Manajemen User', 'Master Data', 'Semua Izin', 'Audit Log'];
-            case 'WALIKELAS': return ['Dashboard', 'Kelas Saya', 'Ajukan Izin', 'Perpanjangan Izin', 'Status Pengajuan'];
-            case 'SEKRETARIS_MUDIR': return ['Dashboard', 'Rekap Kehadiran', 'Persetujuan Izin', 'Monitoring'];
-            case 'KESANTRIAN': return ['Dashboard', 'Scan Pos Kesantrian', 'Monitoring Kesantrian', 'Riwayat Scan'];
+            case 'WALIKELAS': return ['Dashboard', 'Kelas Saya', 'Monitoring Liburan', 'Ajukan Izin', 'Perpanjangan Izin', 'Status Pengajuan'];
+            case 'SEKRETARIS_MUDIR': return ['Dashboard', 'Rekap Kehadiran', 'Monitoring Liburan', 'Persetujuan Izin', 'Monitoring'];
+            case 'KESANTRIAN': return ['Dashboard', 'Scan Pos Kesantrian', 'Monitoring Liburan', 'Monitoring Kesantrian', 'Riwayat Scan'];
+            case 'PANITIA_LIBURAN': return ['Scan Pos Panitia', 'Monitoring Liburan', 'Riwayat Scan'];
             case 'SECURITY': return ['Scan Pos Gerbang', 'Riwayat Scan'];
             case 'KLINIK': return ['Dashboard', 'Pengajuan Medis', 'Status Rujukan'];
             default: return [];
@@ -140,7 +142,6 @@ const MainLayout = () => {
 
         initNotifDanBadge();
 
-        // Jika notifikasi di bar atas HP diklik, langsung buka tab Persetujuan Izin
         const handleSwMessage = (event) => {
             if (event.data?.type === 'BUKA_PERSETUJUAN') {
                 setActiveMenu('Persetujuan Izin');
@@ -148,7 +149,6 @@ const MainLayout = () => {
         };
         navigator.serviceWorker?.addEventListener('message', handleSwMessage);
 
-        // Sinkronisasi angka di ikon aplikasi secara realtime saat ada ajuan baru / di-ACC / ditolak
         const channel = supabase
             .channel('sinkronisasi-badge-sekretaris')
             .on(
@@ -179,7 +179,6 @@ const MainLayout = () => {
             await navigator.serviceWorker.ready;
             const existingSub = await reg.pushManager.getSubscription();
 
-            // 1. JIKA SUDAH AKTIF -> MATIKAN & HAPUS TOKEN DARI SUPABASE
             if (isNotifActive && existingSub) {
                 const subJson = existingSub.toJSON();
                 await existingSub.unsubscribe();
@@ -201,7 +200,6 @@ const MainLayout = () => {
                 return;
             }
 
-            // 2. JIKA BELUM AKTIF -> DAFTARKAN PERANGKAT & SIMPAN KE TABEL push_tokens
             const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY;
             if (!vapidPublicKey) {
                 alert('VITE_VAPID_PUBLIC_KEY belum ditemukan di file .env!');
@@ -221,7 +219,6 @@ const MainLayout = () => {
 
             const subJson = newSub.toJSON();
 
-            // Cek agar tidak terjadi duplikasi token untuk perangkat yang sama
             const { data: existingTokens } = await supabase
                 .from('push_tokens')
                 .select('id, token')
@@ -259,7 +256,8 @@ const MainLayout = () => {
         switch (menu) {
             case 'Dashboard': return <Home size={size} />;
             case 'Rekap Kehadiran': return <BarChart2 size={size} />;
-            case 'Perpulangan Liburan': return <Bus size={size} />;
+            case 'Perpulangan Liburan':
+            case 'Monitoring Liburan': return <Bus size={size} />;
             case 'Manajemen User': return <Users size={size} />;
             case 'Master Data': return <Database size={size} />;
             case 'Semua Izin': return <ClipboardList size={size} />;
@@ -271,7 +269,8 @@ const MainLayout = () => {
             case 'Persetujuan Izin': return <ClipboardCheck size={size} />;
             case 'Monitoring': return <Eye size={size} />;
             case 'Monitoring Kesantrian': return <Eye size={size} />;
-            case 'Scan Pos Kesantrian': return <QrCode size={size} />;
+            case 'Scan Pos Kesantrian':
+            case 'Scan Pos Panitia': return <QrCode size={size} />;
             case 'Scan Pos Gerbang': return <Scan size={size} />;
             case 'Riwayat Scan': return <History size={size} />;
             case 'Pengajuan Medis': return <PlusSquare size={size} />;
@@ -283,7 +282,7 @@ const MainLayout = () => {
     const getShortLabel = (menu) => {
         if (menu === 'Dashboard') return 'Beranda';
         if (menu === 'Rekap Kehadiran') return 'Rekap';
-        if (menu === 'Perpulangan Liburan') return 'Liburan';
+        if (menu === 'Perpulangan Liburan' || menu === 'Monitoring Liburan') return 'Liburan';
         if (menu === 'Manajemen User') return 'User';
         if (menu === 'Master Data') return 'Data';
         if (menu === 'Semua Izin') return 'Semua Izin';
@@ -292,7 +291,7 @@ const MainLayout = () => {
         if (menu === 'Ajukan Izin' || menu === 'Pengajuan Medis') return 'Ajukan';
         if (menu === 'Status Pengajuan') return 'Status';
         if (menu === 'Persetujuan Izin') return 'Setujui';
-        if (menu === 'Scan Pos Kesantrian' || menu === 'Scan Pos Gerbang') return 'Scan QR';
+        if (menu === 'Scan Pos Kesantrian' || menu === 'Scan Pos Gerbang' || menu === 'Scan Pos Panitia') return 'Scan QR';
         if (menu === 'Monitoring Kesantrian') return 'Monitoring';
         if (menu === 'Riwayat Scan') return 'Riwayat';
         return menu;
@@ -314,6 +313,7 @@ const MainLayout = () => {
             switch (activeMenu) {
                 case 'Dashboard': return <DashboardWalikelas />;
                 case 'Kelas Saya': return <KelasSaya />;
+                case 'Monitoring Liburan': return <MonitoringLiburan />;
                 case 'Ajukan Izin': return <AjukanIzin />;
                 case 'Perpanjangan Izin': return <PerpanjanganIzin />;
                 case 'Status Pengajuan': return <StatusPengajuan />;
@@ -323,6 +323,7 @@ const MainLayout = () => {
             switch (activeMenu) {
                 case 'Dashboard': return <DashboardSekretaris />;
                 case 'Rekap Kehadiran': return <RekapKehadiranSantri />;
+                case 'Monitoring Liburan': return <MonitoringLiburan />;
                 case 'Persetujuan Izin': return <PersetujuanIzin />;
                 case 'Monitoring': return <Monitoring />;
             }
@@ -331,8 +332,16 @@ const MainLayout = () => {
             switch (activeMenu) {
                 case 'Dashboard': return <DashboardKesantrian />;
                 case 'Monitoring Kesantrian': return <MonitoringKesantrian />;
+                case 'Monitoring Liburan': return <MonitoringLiburan />;
                 case 'Scan Pos Kesantrian': return <ScanQR menuContext="Scan Pos Kesantrian" />;
                 case 'Riwayat Scan': return <RiwayatScan menuContext="Pos Kesantrian" />;
+            }
+        }
+        if (user?.role === 'PANITIA_LIBURAN') {
+            switch (activeMenu) {
+                case 'Scan Pos Panitia': return <ScanQR menuContext="Scan Pos Kesantrian (Panitia Liburan)" />;
+                case 'Monitoring Liburan': return <MonitoringLiburan />;
+                case 'Riwayat Scan': return <RiwayatScan menuContext="Pos Panitia Liburan" />;
             }
         }
         if (user?.role === 'SECURITY') {
@@ -451,7 +460,6 @@ const LandingPortal = ({ onMasukEpass }) => {
 
             <div className="z-10 w-full max-w-4xl px-2 sm:px-4 animate-fade-in-down">
 
-                {/* Header & Logo (Dipadatkan di layar HP agar kedua kartu langsung terlihat tanpa scroll) */}
                 <div className="text-center mb-6 sm:mb-12">
                     <div className="w-14 h-14 sm:w-20 sm:h-20 bg-emerald-600 text-white rounded-2xl sm:rounded-3xl mx-auto flex items-center justify-center mb-3 sm:mb-6 shadow-2xl shadow-emerald-500/30 rotate-3 hover:rotate-0 transition-transform">
                         <BookOpen size={28} className="sm:w-10 sm:h-10" />
@@ -464,7 +472,6 @@ const LandingPortal = ({ onMasukEpass }) => {
                     </p>
                 </div>
 
-                {/* Grid Pilihan Sistem - Disesuaikan agar muat di 1 layar HP */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 max-w-3xl w-full mx-auto">
 
                     {/* CARD 1: SISTEM BARU (E-PASS REGULER) */}
@@ -483,7 +490,6 @@ const LandingPortal = ({ onMasukEpass }) => {
                                 <p className="text-xs sm:text-sm text-gray-500 mb-0 sm:mb-8 flex-1 leading-relaxed hidden sm:block">
                                     Sistem E-Pass untuk pengajuan Izin Pulang (Menginap/PP) dan rujukan penanganan medis.
                                 </p>
-                                {/* Deskripsi disingkat untuk mobile */}
                                 <p className="text-xs text-gray-500 leading-relaxed sm:hidden">
                                     E-Pass untuk Izin Pulang & Rujukan Medis.
                                 </p>
@@ -495,7 +501,7 @@ const LandingPortal = ({ onMasukEpass }) => {
                         </div>
                     </div>
 
-                    {/* CARD 2: SISTEM LAMA (IZIN JUMAT) - MENGGUNAKAN DIRECT LINK */}
+                    {/* CARD 2: SISTEM LAMA (IZIN JUMAT) */}
                     <div
                         onClick={() => window.location.href = 'https://izinjumat.vercel.app/'}
                         className="group bg-white rounded-2xl sm:rounded-3xl p-5 sm:p-8 border-2 border-transparent hover:border-blue-500 shadow-lg hover:shadow-2xl hover:shadow-blue-500/20 cursor-pointer transition-all duration-300 flex flex-col h-full transform hover:-translate-y-1 relative overflow-hidden"
@@ -511,7 +517,6 @@ const LandingPortal = ({ onMasukEpass }) => {
                                 <p className="text-xs sm:text-sm text-gray-500 mb-0 sm:mb-8 flex-1 leading-relaxed hidden sm:block">
                                     Akses cepat perizinan keluarnya santri khusus pada rutinitas hari Jumat.
                                 </p>
-                                {/* Deskripsi disingkat untuk mobile */}
                                 <p className="text-xs text-gray-500 leading-relaxed sm:hidden">
                                     Akses perizinan khusus rutinitas hari Jumat.
                                 </p>
@@ -552,7 +557,7 @@ const LandingPortal = ({ onMasukEpass }) => {
 export default function App() {
     const [user, setUser] = useState(null);
     const [isCheckingSession, setIsCheckingSession] = useState(true);
-    const [showPortal, setShowPortal] = useState(true); // State Penentu Halaman Portal
+    const [showPortal, setShowPortal] = useState(true);
 
     const fetchedUserId = React.useRef(null);
 
@@ -576,7 +581,7 @@ export default function App() {
             } else if (event === 'SIGNED_OUT') {
                 fetchedUserId.current = null;
                 setUser(null);
-                setShowPortal(true); // Saat logout, otomatis tendang balik ke Portal
+                setShowPortal(true);
                 setIsCheckingSession(false);
             }
         });
@@ -601,7 +606,7 @@ export default function App() {
                     name: data.nama_lengkap,
                     role: data.role
                 });
-                setShowPortal(false); // Kalau sudah login dan sesi valid, langsung masuk ke MainLayout, bypass Portal
+                setShowPortal(false);
             }
         } catch (error) {
             console.error("Gagal memulihkan sesi user:", error);
@@ -619,17 +624,13 @@ export default function App() {
         );
     }
 
-    // --- ALUR ROUTING ---
-    // 1. Jika User belum menentukan pilihan di Portal, tampilkan Portal.
     if (showPortal) {
         return <LandingPortal onMasukEpass={() => setShowPortal(false)} />;
     }
 
-    // 2. Jika User memilih E-Pass tapi belum Login, tampilkan form Login.
     if (!user) {
         return (
             <AuthContext.Provider value={{ user, login: setUser, logout: () => setUser(null) }}>
-                {/* Tombol Kembali ke Portal di halaman Login */}
                 <div className="absolute top-4 left-4 z-50">
                     <button
                         onClick={() => setShowPortal(true)}
@@ -643,7 +644,6 @@ export default function App() {
         );
     }
 
-    // 3. Jika User sudah Login, tampilkan Main Layout (Aplikasi Utama).
     return (
         <AuthContext.Provider value={{ user, login: setUser, logout: () => setUser(null) }}>
             <MainLayout />
