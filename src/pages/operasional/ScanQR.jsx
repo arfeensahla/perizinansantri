@@ -177,6 +177,35 @@ const ScanQR = ({ menuContext }) => {
     };
 
     // ==========================================
+    // HELPER TUTUP IZIN REGULER TERBUKA SAAT KEMBALI LIBURAN
+    // ==========================================
+    const closeOpenRegularPermits = async (santriIds, waktuSekarang) => {
+        if (!santriIds || santriIds.length === 0) return;
+        try {
+            const { data: openPermits } = await supabase
+                .from('perizinan')
+                .select('id, waktu_scan_security_kembali')
+                .in('santri_id', santriIds)
+                .in('status', ['DISETUJUI', 'DI_LUAR', 'TERLAMBAT']);
+
+            if (openPermits && openPermits.length > 0) {
+                for (const p of openPermits) {
+                    await supabase
+                        .from('perizinan')
+                        .update({
+                            status: 'SELESAI',
+                            waktu_scan_security_kembali: p.waktu_scan_security_kembali || waktuSekarang,
+                            waktu_kembali_aktual: waktuSekarang
+                        })
+                        .eq('id', p.id);
+                }
+            }
+        } catch (err) {
+            console.error('Gagal menutup izin reguler terbuka saat kembali liburan:', err);
+        }
+    };
+
+    // ==========================================
     // 1. LOGIKA TIKET LIBURAN INDIVIDU (LBR-...)
     // ==========================================
     const processLiburanIndividuQR = async (cleanCode) => {
@@ -223,7 +252,7 @@ const ScanQR = ({ menuContext }) => {
                 actionLabel = 'Konfirmasi Lolos Kerapihan (Siap Pulang)';
             } else if (status === 'SIAP_PULANG') {
                 errorMessage = 'Santri ini sudah lolos cek kerapihan Panitia. Silakan arahkan santri menuju Pos Security Gerbang.';
-            } else if (status === 'SUDAH_PULANG') {
+            } else if (status === 'SUDAH_PULANG' || status === 'PULANG_AWAL') {
                 errorMessage = 'PELANGGARAN ALUR: Santri belum melakukan scan kedatangan di Pos Security Gerbang.';
             } else if (status === 'TIBA_DI_GERBANG') {
                 nextStatus = 'SUDAH_KEMBALI';
@@ -240,9 +269,11 @@ const ScanQR = ({ menuContext }) => {
                 nextStatus = 'SUDAH_PULANG';
                 stageTitle = 'Tahap 2 Berangkat • Keluar Gerbang';
                 actionLabel = 'Konfirmasi Keluar Pondok (Sudah Pulang)';
-            } else if (status === 'SUDAH_PULANG') {
+            } else if (status === 'SUDAH_PULANG' || status === 'PULANG_AWAL') {
                 nextStatus = 'TIBA_DI_GERBANG';
-                stageTitle = 'Tahap 1 Kembali • Tiba di Gerbang';
+                stageTitle = status === 'PULANG_AWAL'
+                    ? 'Tahap 1 Kembali • Tiba di Gerbang (Ex-Pulang Awal)'
+                    : 'Tahap 1 Kembali • Tiba di Gerbang';
                 actionLabel = 'Konfirmasi Tiba di Gerbang';
             } else if (status === 'TIBA_DI_GERBANG') {
                 errorMessage = 'Santri sudah tercatat tiba di gerbang. Arahkan santri ke meja Panitia Kedatangan untuk pemeriksaan barang.';
@@ -315,6 +346,11 @@ const ScanQR = ({ menuContext }) => {
 
             if (updateErr) throw updateErr;
 
+            // Jika santri kembali dari masa liburan, tutup otomatis izin reguler yang masih terbuka (jika sebelumnya pulang awal)
+            if (nextStatus === 'TIBA_DI_GERBANG' && tiket.santri_id) {
+                await closeOpenRegularPermits([tiket.santri_id], waktuSekarang);
+            }
+
             if (user?.id) {
                 await supabase.from('audit_log').insert([{
                     user_id: user.id,
@@ -325,7 +361,6 @@ const ScanQR = ({ menuContext }) => {
                 }]);
             }
 
-            // Segarkan cache daftar pencarian nama
             fetchActivePeriodeLiburan();
 
             setScanResult({
@@ -397,20 +432,23 @@ const ScanQR = ({ menuContext }) => {
                 return;
             }
 
-            // Deteksi otomatis fase Berangkat vs Kembali berdasarkan status mayoritas anggota
-            const targetBerangkat = isPosKesantrian ? 'BELUM_PULANG' : 'SIAP_PULANG';
-            const targetKembali = isPosKesantrian ? 'TIBA_DI_GERBANG' : 'SUDAH_PULANG';
+            // Deteksi otomatis fase Berangkat vs Kembali
+            const isEligibleBerangkat = (m) => isPosKesantrian ? m.status === 'BELUM_PULANG' : m.status === 'SIAP_PULANG';
+            const isEligibleKembali = (m) => isPosKesantrian
+                ? m.status === 'TIBA_DI_GERBANG'
+                : ['SUDAH_PULANG', 'PULANG_AWAL'].includes(m.status);
 
-            const countBerangkat = formattedMembers.filter(m => m.status === targetBerangkat).length;
-            const countKembali = formattedMembers.filter(m => m.status === targetKembali).length;
+            const countBerangkat = formattedMembers.filter(isEligibleBerangkat).length;
+            const countKembali = formattedMembers.filter(isEligibleKembali).length;
 
             const initialPhase = (countKembali > 0 && countBerangkat === 0) ? 'KEMBALI' : 'BERANGKAT';
-            const activeTarget = initialPhase === 'BERANGKAT' ? targetBerangkat : targetKembali;
 
             setKonsulatPhase(initialPhase);
             setKonsulatConfirmData({ konsulat, members: formattedMembers });
             setSelectedMemberIds(
-                formattedMembers.filter(m => m.status === activeTarget).map(m => m.id)
+                formattedMembers
+                    .filter(initialPhase === 'BERANGKAT' ? isEligibleBerangkat : isEligibleKembali)
+                    .map(m => m.id)
             );
             setSearchMemberQuery('');
             setScanStatus('konsulat_confirm');
@@ -424,12 +462,17 @@ const ScanQR = ({ menuContext }) => {
     const handleSwitchKonsulatPhase = (newPhase) => {
         if (!konsulatConfirmData) return;
         setKonsulatPhase(newPhase);
-        const targetStatus = newPhase === 'BERANGKAT'
-            ? (isPosKesantrian ? 'BELUM_PULANG' : 'SIAP_PULANG')
-            : (isPosKesantrian ? 'TIBA_DI_GERBANG' : 'SUDAH_PULANG');
+        const isEligible = (m) => {
+            if (newPhase === 'BERANGKAT') {
+                return isPosKesantrian ? m.status === 'BELUM_PULANG' : m.status === 'SIAP_PULANG';
+            }
+            return isPosKesantrian
+                ? m.status === 'TIBA_DI_GERBANG'
+                : ['SUDAH_PULANG', 'PULANG_AWAL'].includes(m.status);
+        };
 
         setSelectedMemberIds(
-            konsulatConfirmData.members.filter(m => m.status === targetStatus).map(m => m.id)
+            konsulatConfirmData.members.filter(isEligible).map(m => m.id)
         );
     };
 
@@ -443,7 +486,7 @@ const ScanQR = ({ menuContext }) => {
         if (!konsulatConfirmData || selectedMemberIds.length === 0) return;
         setIsSubmittingConfirm(true);
 
-        const { konsulat } = konsulatConfirmData;
+        const { konsulat, members } = konsulatConfirmData;
         const waktuSekarang = new Date().toISOString();
 
         let nextStatus = '';
@@ -499,6 +542,14 @@ const ScanQR = ({ menuContext }) => {
 
             if (updateErr) throw updateErr;
 
+            if (nextStatus === 'TIBA_DI_GERBANG') {
+                const returningSantriIds = members
+                    .filter(m => selectedMemberIds.includes(m.id))
+                    .map(m => m.santri_id)
+                    .filter(Boolean);
+                await closeOpenRegularPermits(returningSantriIds, waktuSekarang);
+            }
+
             if (user?.id) {
                 await supabase.from('audit_log').insert([{
                     user_id: user.id,
@@ -532,8 +583,58 @@ const ScanQR = ({ menuContext }) => {
     };
 
     // ==========================================
-    // 3. LOGIKA IZIN REGULER (KODE LAMA - TIDAK DIUBAH)
+    // 3. LOGIKA IZIN REGULER + SINKRON PULANG AWAL LIBURAN
     // ==========================================
+    const syncPulangAwalLiburan = async (santriId, namaSantri, waktuSekarang) => {
+        try {
+            const { data: periodeAktif } = await supabase
+                .from('periode_liburan')
+                .select('id, nama_periode')
+                .eq('is_active', true)
+                .order('created_at', { ascending: false })
+                .limit(1)
+                .maybeSingle();
+
+            if (!periodeAktif) return false;
+
+            const { data: tiketLiburan } = await supabase
+                .from('perpulangan_liburan')
+                .select('id, status, kode_tiket')
+                .eq('periode_id', periodeAktif.id)
+                .eq('santri_id', santriId)
+                .maybeSingle();
+
+            if (tiketLiburan && ['BELUM_PULANG', 'SIAP_PULANG'].includes(tiketLiburan.status)) {
+                const { error } = await supabase
+                    .from('perpulangan_liburan')
+                    .update({
+                        status: 'PULANG_AWAL',
+                        waktu_scan_security_pulang: waktuSekarang,
+                        security_pulang_id: user?.id || null
+                    })
+                    .eq('id', tiketLiburan.id);
+
+                if (!error) {
+                    if (user?.id) {
+                        await supabase.from('audit_log').insert([{
+                            user_id: user.id,
+                            aksi: 'LIBURAN_PULANG_AWAL',
+                            tabel_terdampak: 'perpulangan_liburan',
+                            data_id: tiketLiburan.id,
+                            keterangan: `Sinkron Otomatis: ${namaSantri} (${tiketLiburan.kode_tiket}) ditandai PULANG AWAL melalui Izin Reguler.`
+                        }]);
+                    }
+                    fetchActivePeriodeLiburan();
+                    return true;
+                }
+            }
+            return false;
+        } catch (err) {
+            console.error('Gagal sinkronisasi pulang awal liburan:', err);
+            return false;
+        }
+    };
+
     const processRegulerPermitQR = async (cleanCode) => {
         try {
             let izinData = null;
@@ -664,6 +765,12 @@ const ScanQR = ({ menuContext }) => {
                 return;
             }
 
+            // Sinkronisasi otomatis ke tiket liburan jika santri keluar gerbang
+            let isSyncedPulangAwal = false;
+            if (actionType === 'CHECK_OUT_SECURITY' && !isRawatJalan && izinData.santri_id) {
+                isSyncedPulangAwal = await syncPulangAwalLiburan(izinData.santri_id, namaSantri, waktuSekarang);
+            }
+
             if (user && user.id) {
                 const { error: auditErr } = await supabase.from('audit_log').insert([{
                     user_id: user.id,
@@ -676,8 +783,11 @@ const ScanQR = ({ menuContext }) => {
             }
 
             let displayStatus = izinData.status;
-            if (actionType === 'CHECK_OUT_SECURITY') displayStatus = 'DI_LUAR';
-            else if (actionType === 'CHECK_IN_KESANTRIAN' || actionType === 'CHECK_IN_SECURITY_SELESAI') displayStatus = 'SELESAI';
+            if (actionType === 'CHECK_OUT_SECURITY') {
+                displayStatus = isSyncedPulangAwal ? 'DI_LUAR (Sinkron Pulang Awal Liburan)' : 'DI_LUAR';
+            } else if (actionType === 'CHECK_IN_KESANTRIAN' || actionType === 'CHECK_IN_SECURITY_SELESAI') {
+                displayStatus = 'SELESAI';
+            }
 
             setScanResult({
                 id: izinData.id,
@@ -703,15 +813,18 @@ const ScanQR = ({ menuContext }) => {
         if (konsulatPhase === 'BERANGKAT') {
             if (isPosKesantrian) {
                 if (st === 'BELUM_PULANG') return { eligible: true, label: 'Siap Dicek', badgeClass: 'bg-emerald-50 text-emerald-700' };
+                if (st === 'PULANG_AWAL') return { eligible: false, label: 'Pulang Awal (Izin)', badgeClass: 'bg-indigo-100 text-indigo-700' };
                 return { eligible: false, label: st.replace(/_/g, ' '), badgeClass: 'bg-gray-100 text-gray-500' };
             } else {
                 if (st === 'SIAP_PULANG') return { eligible: true, label: 'Lolos Panitia', badgeClass: 'bg-emerald-50 text-emerald-700' };
                 if (st === 'BELUM_PULANG') return { eligible: false, label: 'Belum Cek Panitia', badgeClass: 'bg-red-100 text-red-700' };
+                if (st === 'PULANG_AWAL') return { eligible: false, label: 'Pulang Awal (Izin)', badgeClass: 'bg-indigo-100 text-indigo-700' };
                 return { eligible: false, label: 'Sudah Keluar', badgeClass: 'bg-blue-50 text-blue-700' };
             }
         } else {
             if (!isPosKesantrian) {
                 if (st === 'SUDAH_PULANG') return { eligible: true, label: 'Sedang Liburan', badgeClass: 'bg-emerald-50 text-emerald-700' };
+                if (st === 'PULANG_AWAL') return { eligible: true, label: 'Pulang Awal', badgeClass: 'bg-indigo-50 text-indigo-700' };
                 if (['TIBA_DI_GERBANG', 'SUDAH_KEMBALI'].includes(st)) {
                     return { eligible: false, label: 'Sudah Tiba Sebelumnya', badgeClass: 'bg-purple-50 text-purple-700' };
                 }
@@ -719,7 +832,7 @@ const ScanQR = ({ menuContext }) => {
             } else {
                 if (st === 'TIBA_DI_GERBANG') return { eligible: true, label: 'Sudah Masuk Gerbang', badgeClass: 'bg-emerald-50 text-emerald-700' };
                 if (st === 'SUDAH_KEMBALI') return { eligible: false, label: 'Sudah Selesai', badgeClass: 'bg-blue-50 text-blue-700' };
-                if (st === 'SUDAH_PULANG') return { eligible: false, label: 'Belum Scan Gerbang', badgeClass: 'bg-red-100 text-red-700' };
+                if (['SUDAH_PULANG', 'PULANG_AWAL'].includes(st)) return { eligible: false, label: 'Belum Scan Gerbang', badgeClass: 'bg-red-100 text-red-700' };
                 return { eligible: false, label: st.replace(/_/g, ' '), badgeClass: 'bg-gray-100 text-gray-500' };
             }
         }
@@ -862,7 +975,7 @@ const ScanQR = ({ menuContext }) => {
                                                         Kelas {item.kelas} • {item.nama_konsulat || 'Jemput Wali'}
                                                     </div>
                                                 </div>
-                                                <span className="px-2 py-1 rounded text-[10px] font-black bg-gray-100 text-gray-700 shrink-0">
+                                                <span className={`px-2 py-1 rounded text-[10px] font-black shrink-0 ${item.status === 'PULANG_AWAL' ? 'bg-indigo-100 text-indigo-700' : 'bg-gray-100 text-gray-700'}`}>
                                                     {item.status.replace(/_/g, ' ')}
                                                 </span>
                                             </button>

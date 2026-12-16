@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import {
     Calendar, Bus, QrCode, Users, Plus, Search, Download, CheckCircle2,
     Clock, ShieldCheck, ClipboardCheck, Home, AlertTriangle, Loader2,
-    X, UserPlus, Trash2, RefreshCw, MapPin, Phone, FileSpreadsheet
+    X, UserPlus, Trash2, RefreshCw, MapPin, Phone, FileSpreadsheet, LogOut
 } from 'lucide-react';
 import { supabase } from '../../services/supabaseClient';
 import * as XLSX from 'xlsx';
@@ -55,7 +55,7 @@ const ManajemenLiburan = () => {
     const [isSavingAnggota, setIsSavingAnggota] = useState(false);
 
     // --- Modal Preview QR Code ---
-    const [qrPreview, setQrPreview] = useState(null); // { kode, judul, subjudul, tipe }
+    const [qrPreview, setQrPreview] = useState(null);
 
     useEffect(() => {
         fetchPeriode();
@@ -217,6 +217,25 @@ const ManajemenLiburan = () => {
         }
     };
 
+    // --- Tandai Pulang Awal Manual (Fallback Admin) ---
+    const handleTandaiPulangAwal = async (item) => {
+        if (!window.confirm(`Tandai ananda "${item.nama_santri}" sebagai PULANG AWAL? Status ini setara Sudah Pulang sehingga tidak akan dicari saat hari-H dan tetap bisa memakai E-Tiket saat kembali.`)) return;
+        try {
+            const { error } = await supabase
+                .from('perpulangan_liburan')
+                .update({
+                    status: 'PULANG_AWAL',
+                    waktu_scan_security_pulang: new Date().toISOString()
+                })
+                .eq('id', item.id);
+
+            if (error) throw error;
+            fetchDetailPeriode(selectedPeriodeId);
+        } catch (err) {
+            alert('Gagal memperbarui status Pulang Awal: ' + err.message);
+        }
+    };
+
     // --- Tambah Rombongan Konsulat ---
     const handleSimpanKonsulat = async (e) => {
         e.preventDefault();
@@ -335,11 +354,9 @@ const ManajemenLiburan = () => {
             canvas.height = 620;
             const ctx = canvas.getContext('2d');
 
-            // Background putih
             ctx.fillStyle = '#ffffff';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-            // Header badge
             ctx.fillStyle = qrPreview.tipe === 'KONSULAT' ? '#eff6ff' : '#ecfdf5';
             ctx.fillRect(0, 0, canvas.width, 75);
             ctx.fillStyle = qrPreview.tipe === 'KONSULAT' ? '#1d4ed8' : '#047857';
@@ -351,20 +368,16 @@ const ManajemenLiburan = () => {
                 46
             );
 
-            // Gambar QR
             ctx.drawImage(imgBitmap, 75, 100, 350, 350);
 
-            // Kode unik
             ctx.fillStyle = '#111827';
             ctx.font = 'bold 26px monospace';
             ctx.fillText(qrPreview.kode, canvas.width / 2, 495);
 
-            // Nama Rombongan / Santri
             ctx.fillStyle = '#1f2937';
             ctx.font = 'bold 22px sans-serif';
             ctx.fillText(qrPreview.judul, canvas.width / 2, 540);
 
-            // Subjudul (PJ / Kelas)
             ctx.fillStyle = '#6b7280';
             ctx.font = '16px sans-serif';
             ctx.fillText(qrPreview.subjudul, canvas.width / 2, 572);
@@ -411,7 +424,8 @@ const ManajemenLiburan = () => {
         total: dataTiket.length,
         belumPulang: dataTiket.filter(t => t.status === 'BELUM_PULANG').length,
         siapPulang: dataTiket.filter(t => t.status === 'SIAP_PULANG').length,
-        sudahPulang: dataTiket.filter(t => t.status === 'SUDAH_PULANG').length,
+        sudahPulang: dataTiket.filter(t => ['SUDAH_PULANG', 'PULANG_AWAL'].includes(t.status)).length,
+        pulangAwal: dataTiket.filter(t => t.status === 'PULANG_AWAL').length,
         tibaGerbang: dataTiket.filter(t => t.status === 'TIBA_DI_GERBANG').length,
         sudahKembali: dataTiket.filter(t => t.status === 'SUDAH_KEMBALI').length,
         terlambat: dataTiket.filter(t => t.is_terlambat).length
@@ -425,7 +439,10 @@ const ManajemenLiburan = () => {
             t.kode_tiket.toLowerCase().includes(searchQuery.toLowerCase()) ||
             t.kota_asal.toLowerCase().includes(searchQuery.toLowerCase());
         const matchKelas = filterKelas === 'SEMUA' || t.kelas === filterKelas;
-        const matchStatus = filterStatus === 'SEMUA' || (filterStatus === 'TERLAMBAT' ? t.is_terlambat : t.status === filterStatus);
+        const matchStatus = filterStatus === 'SEMUA'
+            || (filterStatus === 'TERLAMBAT' ? t.is_terlambat
+                : filterStatus === 'SUDAH_PULANG' ? ['SUDAH_PULANG', 'PULANG_AWAL'].includes(t.status)
+                    : t.status === filterStatus);
         const matchJalur =
             filterJalur === 'SEMUA' ||
             (filterJalur === 'KONSULAT' && t.konsulat_id !== null) ||
@@ -439,6 +456,7 @@ const ManajemenLiburan = () => {
             BELUM_PULANG: <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-gray-100 text-gray-600">BELUM PULANG</span>,
             SIAP_PULANG: <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-amber-100 text-amber-800">SIAP PULANG (LOLOS PANITIA)</span>,
             SUDAH_PULANG: <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-blue-100 text-blue-800">SUDAH PULANG</span>,
+            PULANG_AWAL: <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-indigo-100 text-indigo-800">PULANG AWAL</span>,
             TIBA_DI_GERBANG: <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-purple-100 text-purple-800">TIBA DI GERBANG</span>,
             SUDAH_KEMBALI: <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800">SUDAH KEMBALI</span>
         };
@@ -565,6 +583,11 @@ const ManajemenLiburan = () => {
                         <div className="bg-blue-50/70 p-4 rounded-2xl border border-blue-200 shadow-sm">
                             <div className="text-[11px] font-bold text-blue-700 uppercase flex items-center gap-1"><ShieldCheck size={12} /> Sudah Pulang</div>
                             <div className="text-2xl font-black text-blue-800 mt-1">{stats.sudahPulang}</div>
+                            {stats.pulangAwal > 0 && (
+                                <div className="text-[10px] font-bold text-indigo-700 mt-0.5">
+                                    Termasuk {stats.pulangAwal} Pulang Awal
+                                </div>
+                            )}
                         </div>
                         <div className="bg-purple-50/70 p-4 rounded-2xl border border-purple-200 shadow-sm">
                             <div className="text-[11px] font-bold text-purple-700 uppercase flex items-center gap-1"><Home size={12} /> Tiba Gerbang</div>
@@ -637,7 +660,8 @@ const ManajemenLiburan = () => {
                                         <option value="SEMUA">Semua Status</option>
                                         <option value="BELUM_PULANG">Belum Pulang</option>
                                         <option value="SIAP_PULANG">Siap Pulang</option>
-                                        <option value="SUDAH_PULANG">Sudah Pulang</option>
+                                        <option value="SUDAH_PULANG">Sudah Pulang (Semua)</option>
+                                        <option value="PULANG_AWAL">Hanya Pulang Awal</option>
                                         <option value="TIBA_DI_GERBANG">Tiba di Gerbang</option>
                                         <option value="SUDAH_KEMBALI">Sudah Kembali</option>
                                         <option value="TERLAMBAT">Terlambat Kembali</option>
@@ -653,14 +677,14 @@ const ManajemenLiburan = () => {
                             </div>
 
                             <div className="overflow-x-auto">
-                                <table className="w-full text-sm text-left min-w-[850px]">
+                                <table className="w-full text-sm text-left min-w-[900px]">
                                     <thead className="text-[11px] text-gray-500 uppercase bg-gray-50 border-b">
                                         <tr>
                                             <th className="px-5 py-3.5">Santri & Kelas</th>
                                             <th className="px-5 py-3.5">Kota Asal</th>
                                             <th className="px-5 py-3.5">Jalur Perpulangan</th>
                                             <th className="px-5 py-3.5">Status Terkini</th>
-                                            <th className="px-5 py-3.5 text-right">QR Tiket</th>
+                                            <th className="px-5 py-3.5 text-right">Aksi</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -686,17 +710,28 @@ const ManajemenLiburan = () => {
                                                 </td>
                                                 <td className="px-5 py-3.5">{getStatusBadge(item.status, item.is_terlambat)}</td>
                                                 <td className="px-5 py-3.5 text-right">
-                                                    <button
-                                                        onClick={() => setQrPreview({
-                                                            kode: item.kode_tiket,
-                                                            judul: item.nama_santri,
-                                                            subjudul: `Kelas ${item.kelas} • ${item.kota_asal}`,
-                                                            tipe: 'SANTRI'
-                                                        })}
-                                                        className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
-                                                    >
-                                                        <QrCode size={14} /> Lihat QR
-                                                    </button>
+                                                    <div className="inline-flex items-center gap-2">
+                                                        {['BELUM_PULANG', 'SIAP_PULANG'].includes(item.status) && (
+                                                            <button
+                                                                onClick={() => handleTandaiPulangAwal(item)}
+                                                                className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-bold inline-flex items-center gap-1 transition-colors"
+                                                                title="Tandai Santri Pulang Lebih Awal"
+                                                            >
+                                                                <LogOut size={13} /> Pulang Awal
+                                                            </button>
+                                                        )}
+                                                        <button
+                                                            onClick={() => setQrPreview({
+                                                                kode: item.kode_tiket,
+                                                                judul: item.nama_santri,
+                                                                subjudul: `Kelas ${item.kelas} • ${item.kota_asal}`,
+                                                                tipe: 'SANTRI'
+                                                            })}
+                                                            className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                                                        >
+                                                            <QrCode size={14} /> Lihat QR
+                                                        </button>
+                                                    </div>
                                                 </td>
                                             </tr>
                                         ))}
@@ -741,7 +776,7 @@ const ManajemenLiburan = () => {
                                     {dataKonsulat.map(k => {
                                         const anggota = dataTiket.filter(t => t.konsulat_id === k.id);
                                         const siapPulangCount = anggota.filter(a => a.status === 'SIAP_PULANG').length;
-                                        const sudahPulangCount = anggota.filter(a => ['SUDAH_PULANG', 'TIBA_DI_GERBANG', 'SUDAH_KEMBALI'].includes(a.status)).length;
+                                        const sudahPulangCount = anggota.filter(a => ['SUDAH_PULANG', 'PULANG_AWAL', 'TIBA_DI_GERBANG', 'SUDAH_KEMBALI'].includes(a.status)).length;
                                         const sudahKembaliCount = anggota.filter(a => a.status === 'SUDAH_KEMBALI').length;
 
                                         return (
@@ -930,7 +965,6 @@ const ManajemenLiburan = () => {
                             <button onClick={() => setIsModalAnggotaBuka(false)} className="text-gray-400 hover:text-gray-700"><X size={20} /></button>
                         </div>
 
-                        {/* Filter Pencarian Anggota */}
                         <div className="p-4 border-b border-gray-100 bg-gray-50/50 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                             <div className="relative">
                                 <input

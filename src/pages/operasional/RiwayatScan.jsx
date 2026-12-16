@@ -207,6 +207,10 @@ const RiwayatScan = ({ menuContext }) => {
                 if (tabAktif === 'KELUAR' && waktuKeluar) {
                     const tglKeluar = new Date(waktuKeluar);
                     if (tglKeluar.toDateString() === targetDateStr) {
+                        const statusLabel = isPosKesantrian
+                            ? 'SIAP PULANG'
+                            : (item.status === 'PULANG_AWAL' ? 'PULANG AWAL' : 'SUDAH PULANG');
+
                         formattedHistory.push({
                             id: `${item.id}-lbr-keluar`,
                             waktuRaw: tglKeluar.getTime(),
@@ -215,7 +219,7 @@ const RiwayatScan = ({ menuContext }) => {
                             kelas,
                             jenis: jalur,
                             tipe: 'KELUAR',
-                            status: isPosKesantrian ? 'SIAP PULANG' : 'SUDAH PULANG',
+                            status: statusLabel,
                             petugas: userMap[petugasKeluarId] || (isPosKesantrian ? 'Panitia Liburan' : 'Security Gerbang')
                         });
                     }
@@ -321,7 +325,7 @@ const RiwayatScan = ({ menuContext }) => {
                 <p className="text-[10px] font-bold text-gray-400 mt-2 uppercase tracking-wider">{formatTanggalTampil()}</p>
             </div>
 
-            {/* Pengalih Kategori: Izin Reguler vs Liburan (Disembunyikan jika akun khusus Panitia Liburan) */}
+            {/* Pengalih Kategori: Izin Reguler vs Liburan */}
             {!isPosPanitia && (
                 <div className="flex bg-emerald-50/70 border border-emerald-200 p-1 rounded-xl mb-4">
                     <button
@@ -410,9 +414,11 @@ const RiwayatScan = ({ menuContext }) => {
                                 <div className="mt-2.5 flex items-center justify-between">
                                     <span className={`px-2 py-1 rounded text-[9px] font-black tracking-wider uppercase ${['VALID', 'TEPAT_WAKTU', 'SIAP PULANG', 'SUDAH PULANG'].includes(item.status)
                                         ? 'bg-emerald-100 text-emerald-700'
-                                        : item.status.includes('Rujukan')
-                                            ? 'bg-blue-100 text-blue-700'
-                                            : 'bg-red-100 text-red-700'
+                                        : item.status === 'PULANG AWAL'
+                                            ? 'bg-indigo-100 text-indigo-700'
+                                            : item.status.includes('Rujukan')
+                                                ? 'bg-blue-100 text-blue-700'
+                                                : 'bg-red-100 text-red-700'
                                         }`}>
                                         {item.status.replace(/_/g, ' ')}
                                     </span>

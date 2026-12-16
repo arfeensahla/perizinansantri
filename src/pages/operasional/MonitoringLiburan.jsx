@@ -34,7 +34,7 @@ const MonitoringLiburan = () => {
     const [filterStatus, setFilterStatus] = useState('SEMUA');
     const [filterJalur, setFilterJalur] = useState('SEMUA');
 
-    // --- Preview QR (Menyimpan objek item tiket santri) ---
+    // --- Preview QR ---
     const [qrPreview, setQrPreview] = useState(null);
 
     useEffect(() => {
@@ -233,7 +233,8 @@ const MonitoringLiburan = () => {
         total: scopedTiket.length,
         belumPulang: scopedTiket.filter(t => t.status === 'BELUM_PULANG').length,
         siapPulang: scopedTiket.filter(t => t.status === 'SIAP_PULANG').length,
-        sudahPulang: scopedTiket.filter(t => t.status === 'SUDAH_PULANG').length,
+        sudahPulang: scopedTiket.filter(t => ['SUDAH_PULANG', 'PULANG_AWAL'].includes(t.status)).length,
+        pulangAwal: scopedTiket.filter(t => t.status === 'PULANG_AWAL').length,
         tibaGerbang: scopedTiket.filter(t => t.status === 'TIBA_DI_GERBANG').length,
         sudahKembali: scopedTiket.filter(t => t.status === 'SUDAH_KEMBALI').length,
         terlambat: scopedTiket.filter(t => t.is_terlambat).length
@@ -247,7 +248,10 @@ const MonitoringLiburan = () => {
             t.kode_tiket.toLowerCase().includes(searchQuery.toLowerCase()) ||
             t.kota_asal.toLowerCase().includes(searchQuery.toLowerCase());
         const matchKelas = filterKelas === 'SEMUA' || t.kelas === filterKelas;
-        const matchStatus = filterStatus === 'SEMUA' || (filterStatus === 'TERLAMBAT' ? t.is_terlambat : t.status === filterStatus);
+        const matchStatus = filterStatus === 'SEMUA'
+            || (filterStatus === 'TERLAMBAT' ? t.is_terlambat
+                : filterStatus === 'SUDAH_PULANG' ? ['SUDAH_PULANG', 'PULANG_AWAL'].includes(t.status)
+                    : t.status === filterStatus);
         const matchJalur =
             filterJalur === 'SEMUA' ||
             (filterJalur === 'KONSULAT' && t.konsulat_id !== null) ||
@@ -288,6 +292,7 @@ const MonitoringLiburan = () => {
             BELUM_PULANG: <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-gray-100 text-gray-600">BELUM PULANG</span>,
             SIAP_PULANG: <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-amber-100 text-amber-800">SIAP PULANG</span>,
             SUDAH_PULANG: <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-blue-100 text-blue-800">SUDAH PULANG</span>,
+            PULANG_AWAL: <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-indigo-100 text-indigo-800">PULANG AWAL</span>,
             TIBA_DI_GERBANG: <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-purple-100 text-purple-800">TIBA DI GERBANG</span>,
             SUDAH_KEMBALI: <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800">SUDAH KEMBALI</span>
         };
@@ -398,6 +403,11 @@ const MonitoringLiburan = () => {
                         <div className="bg-blue-50/70 p-4 rounded-2xl border border-blue-200 shadow-sm">
                             <div className="text-[11px] font-bold text-blue-700 uppercase flex items-center gap-1"><ShieldCheck size={12} /> Sudah Pulang</div>
                             <div className="text-2xl font-black text-blue-800 mt-1">{stats.sudahPulang}</div>
+                            {stats.pulangAwal > 0 && (
+                                <div className="text-[10px] font-bold text-indigo-700 mt-0.5">
+                                    Termasuk {stats.pulangAwal} Pulang Awal
+                                </div>
+                            )}
                         </div>
                         <div className="bg-purple-50/70 p-4 rounded-2xl border border-purple-200 shadow-sm">
                             <div className="text-[11px] font-bold text-purple-700 uppercase flex items-center gap-1"><Home size={12} /> Tiba Gerbang</div>
@@ -475,7 +485,8 @@ const MonitoringLiburan = () => {
                                         <option value="SEMUA">Semua Status</option>
                                         <option value="BELUM_PULANG">Belum Pulang</option>
                                         <option value="SIAP_PULANG">Siap Pulang</option>
-                                        <option value="SUDAH_PULANG">Sudah Pulang</option>
+                                        <option value="SUDAH_PULANG">Sudah Pulang (Semua)</option>
+                                        <option value="PULANG_AWAL">Hanya Pulang Awal</option>
                                         <option value="TIBA_DI_GERBANG">Tiba di Gerbang</option>
                                         <option value="SUDAH_KEMBALI">Sudah Kembali</option>
                                         <option value="TERLAMBAT">Terlambat Kembali</option>
@@ -571,7 +582,7 @@ const MonitoringLiburan = () => {
                                 const anggotaKelasSaya = isWalikelas && kelasBimbingan.length > 0
                                     ? anggota.filter(a => kelasBimbingan.includes(a.kelas))
                                     : [];
-                                const siapAtauKeluar = anggota.filter(a => ['SIAP_PULANG', 'SUDAH_PULANG', 'TIBA_DI_GERBANG', 'SUDAH_KEMBALI'].includes(a.status)).length;
+                                const siapAtauKeluar = anggota.filter(a => ['SIAP_PULANG', 'SUDAH_PULANG', 'PULANG_AWAL', 'TIBA_DI_GERBANG', 'SUDAH_KEMBALI'].includes(a.status)).length;
                                 const sudahKembaliCount = anggota.filter(a => a.status === 'SUDAH_KEMBALI').length;
 
                                 return (
