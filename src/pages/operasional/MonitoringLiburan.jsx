@@ -3,11 +3,149 @@ import { createPortal } from 'react-dom';
 import {
     Calendar, Bus, QrCode, Users, Search, CheckCircle2, Clock,
     ShieldCheck, ClipboardCheck, Home, AlertTriangle, Loader2,
-    RefreshCw, FileSpreadsheet, Phone, MessageCircle, X, Download
+    RefreshCw, FileSpreadsheet, Phone, MessageCircle, X, Download,
+    ChevronUp, ChevronDown, ChevronLeft, ChevronRight
 } from 'lucide-react';
 import { supabase } from '../../services/supabaseClient';
 import { AuthContext } from '../../App';
 import * as XLSX from 'xlsx';
+
+const ROMAN_TO_NUM = { VII: 7, VIII: 8, IX: 9, X: 10, XI: 11, XII: 12 };
+
+const STATUS_ORDER = {
+    BELUM_PULANG: 1,
+    SIAP_PULANG: 2,
+    PULANG_AWAL: 3,
+    SUDAH_PULANG: 4,
+    TIBA_DI_GERBANG: 5,
+    SUDAH_KEMBALI: 6
+};
+
+const compareKelas = (kelasA, kelasB) => {
+    const splitA = String(kelasA || '').split('-');
+    const splitB = String(kelasB || '').split('-');
+    const rawGradeA = splitA[0]?.trim().toUpperCase();
+    const rawGradeB = splitB[0]?.trim().toUpperCase();
+    const gradeA = ROMAN_TO_NUM[rawGradeA] || parseInt(rawGradeA, 10) || rawGradeA;
+    const gradeB = ROMAN_TO_NUM[rawGradeB] || parseInt(rawGradeB, 10) || rawGradeB;
+
+    if (gradeA !== gradeB) {
+        if (typeof gradeA === 'number' && typeof gradeB === 'number') return gradeA - gradeB;
+        return String(gradeA).localeCompare(String(gradeB), 'id', { numeric: true });
+    }
+
+    const subA = splitA[1]?.trim() || '';
+    const subB = splitB[1]?.trim() || '';
+    if (subA !== subB) return subA.localeCompare(subB, 'id', { numeric: true });
+    return String(kelasA || '').localeCompare(String(kelasB || ''), 'id', { numeric: true });
+};
+
+const sortTiketData = (data, config) => {
+    return [...data].sort((a, b) => {
+        let comparison = 0;
+
+        if (config.key === 'kelas') {
+            comparison = compareKelas(a.kelas, b.kelas);
+        } else if (config.key === 'status') {
+            comparison = (STATUS_ORDER[a.status] || 99) - (STATUS_ORDER[b.status] || 99);
+        } else if (config.key === 'jalur') {
+            const valA = a.nama_konsulat || 'Jemput Orang Tua';
+            const valB = b.nama_konsulat || 'Jemput Orang Tua';
+            comparison = valA.localeCompare(valB, 'id');
+        } else {
+            const valA = String(a[config.key] || '');
+            const valB = String(b[config.key] || '');
+            comparison = valA.localeCompare(valB, 'id', { numeric: true });
+        }
+
+        if (comparison === 0 && config.key !== 'nama_santri') {
+            return String(a.nama_santri || '').localeCompare(String(b.nama_santri || ''), 'id');
+        }
+
+        return config.direction === 'asc' ? comparison : -comparison;
+    });
+};
+
+const PaginationControls = ({ currentPage, totalPages, totalItems, itemsPerPage, onPageChange, onItemsPerPageChange }) => {
+    const [inputPage, setInputPage] = useState(currentPage);
+
+    useEffect(() => {
+        setInputPage(currentPage);
+    }, [currentPage]);
+
+    const handlePageSubmit = (e) => {
+        if (e.key === 'Enter' || e.type === 'blur') {
+            let newPage = parseInt(inputPage, 10);
+            if (isNaN(newPage) || newPage < 1) newPage = 1;
+            if (newPage > totalPages) newPage = totalPages;
+            onPageChange(newPage);
+            setInputPage(newPage);
+        }
+    };
+
+    if (totalItems === 0) return null;
+
+    const startItem = (currentPage - 1) * itemsPerPage + 1;
+    const endItem = Math.min(currentPage * itemsPerPage, totalItems);
+
+    return (
+        <div className="flex flex-col md:flex-row items-center justify-between px-6 py-4 bg-gray-50 border-t border-gray-200 gap-4">
+            <div className="flex items-center gap-4 text-xs text-gray-500 font-medium w-full md:w-auto justify-between md:justify-start">
+                <div>
+                    Menampilkan <span className="font-bold text-gray-900">{startItem}-{endItem}</span> dari{' '}
+                    <span className="font-bold text-gray-900">{totalItems}</span> data
+                </div>
+                <div className="flex items-center gap-2 border-l border-gray-300 pl-4">
+                    <span className="hidden sm:inline">Per halaman:</span>
+                    <select
+                        value={itemsPerPage}
+                        onChange={(e) => {
+                            onItemsPerPageChange(Number(e.target.value));
+                            onPageChange(1);
+                        }}
+                        className="px-2 py-1.5 border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 text-gray-700 font-bold shadow-sm"
+                    >
+                        <option value={10}>10</option>
+                        <option value={25}>25</option>
+                        <option value={50}>50</option>
+                        <option value={100}>100</option>
+                    </select>
+                </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+                <button
+                    onClick={() => onPageChange(currentPage - 1)}
+                    disabled={currentPage === 1}
+                    className="p-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-emerald-50 hover:text-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm"
+                >
+                    <ChevronLeft size={16} />
+                </button>
+                <div className="text-xs font-medium text-gray-600 px-2 flex items-center gap-2">
+                    <span className="hidden sm:inline">Halaman</span>
+                    <input
+                        type="number"
+                        value={inputPage}
+                        onChange={(e) => setInputPage(e.target.value)}
+                        onBlur={handlePageSubmit}
+                        onKeyDown={handlePageSubmit}
+                        className="w-12 px-1 py-1.5 text-center border border-gray-300 rounded-lg text-gray-900 font-bold focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 shadow-inner [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        min={1}
+                        max={totalPages}
+                        title="Ketik lalu Enter"
+                    />
+                    <span>dari <span className="font-bold text-gray-900">{totalPages}</span></span>
+                </div>
+                <button
+                    onClick={() => onPageChange(currentPage + 1)}
+                    disabled={currentPage === totalPages}
+                    className="p-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-emerald-50 hover:text-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm"
+                >
+                    <ChevronRight size={16} />
+                </button>
+            </div>
+        </div>
+    );
+};
 
 const MonitoringLiburan = () => {
     const { user } = useContext(AuthContext);
@@ -34,6 +172,11 @@ const MonitoringLiburan = () => {
     const [filterStatus, setFilterStatus] = useState('SEMUA');
     const [filterJalur, setFilterJalur] = useState('SEMUA');
 
+    // --- State Sorting & Pagination ---
+    const [itemsPerPage, setItemsPerPage] = useState(10);
+    const [currentPage, setCurrentPage] = useState(1);
+    const [sortConfig, setSortConfig] = useState({ key: 'nama_santri', direction: 'asc' });
+
     // --- Preview QR ---
     const [qrPreview, setQrPreview] = useState(null);
 
@@ -52,6 +195,10 @@ const MonitoringLiburan = () => {
             setDataKonsulat([]);
         }
     }, [selectedPeriodeId]);
+
+    useEffect(() => {
+        setCurrentPage(1);
+    }, [searchQuery, filterKelas, filterStatus, filterJalur, selectedPeriodeId, hanyaKelasSaya]);
 
     const fetchKelasWalikelas = async (userId) => {
         try {
@@ -89,21 +236,41 @@ const MonitoringLiburan = () => {
         }
     };
 
+    const fetchAllTiketPeriode = async (periodeId) => {
+        const PAGE_SIZE = 1000;
+        let allRows = [];
+        let from = 0;
+
+        while (true) {
+            const { data, error } = await supabase
+                .from('perpulangan_liburan')
+                .select(`
+                    *,
+                    santri (
+                        id, nama_lengkap, jenis_kelamin, kota_asal, nama_wali, nomor_wa_wali,
+                        kelas ( nama_kelas )
+                    ),
+                    rombongan_konsulat ( id, nama_rombongan, kode_konsulat, pj_nama )
+                `)
+                .eq('periode_id', periodeId)
+                .order('id', { ascending: true })
+                .range(from, from + PAGE_SIZE - 1);
+
+            if (error) throw error;
+            if (!data || data.length === 0) break;
+            allRows = allRows.concat(data);
+            if (data.length < PAGE_SIZE) break;
+            from += PAGE_SIZE;
+        }
+
+        return allRows;
+    };
+
     const fetchDetailPeriode = async (periodeId) => {
         setIsLoadingData(true);
         try {
-            const [tiketRes, konsulatRes] = await Promise.all([
-                supabase
-                    .from('perpulangan_liburan')
-                    .select(`
-                        *,
-                        santri (
-                            id, nama_lengkap, jenis_kelamin, kota_asal, nama_wali, nomor_wa_wali,
-                            kelas ( nama_kelas )
-                        ),
-                        rombongan_konsulat ( id, nama_rombongan, kode_konsulat, pj_nama )
-                    `)
-                    .eq('periode_id', periodeId),
+            const [tiketRows, konsulatRes] = await Promise.all([
+                fetchAllTiketPeriode(periodeId),
                 supabase
                     .from('rombongan_konsulat')
                     .select('*')
@@ -111,10 +278,9 @@ const MonitoringLiburan = () => {
                     .order('nama_rombongan', { ascending: true })
             ]);
 
-            if (tiketRes.error) throw tiketRes.error;
             if (konsulatRes.error) throw konsulatRes.error;
 
-            const formattedTiket = (tiketRes.data || [])
+            const formattedTiket = tiketRows
                 .map(t => ({
                     ...t,
                     nama_santri: t.santri?.nama_lengkap || '-',
@@ -224,6 +390,21 @@ const MonitoringLiburan = () => {
         }
     };
 
+    // --- Helper Sorting ---
+    const handleSort = (key) => {
+        let direction = 'asc';
+        if (sortConfig.key === key && sortConfig.direction === 'asc') direction = 'desc';
+        setSortConfig({ key, direction });
+        setCurrentPage(1);
+    };
+
+    const getSortIcon = (key) => {
+        if (sortConfig.key !== key) return <div className="w-4 h-4 opacity-20"><ChevronUp size={16} /></div>;
+        return sortConfig.direction === 'asc'
+            ? <ChevronUp size={16} className="text-emerald-600" />
+            : <ChevronDown size={16} className="text-emerald-600" />;
+    };
+
     // --- Basis Data Sesuai Scope Walikelas vs Umum ---
     const scopedTiket = (isWalikelas && hanyaKelasSaya && kelasBimbingan.length > 0)
         ? dataTiket.filter(t => kelasBimbingan.includes(t.kelas))
@@ -240,7 +421,9 @@ const MonitoringLiburan = () => {
         terlambat: scopedTiket.filter(t => t.is_terlambat).length
     };
 
-    const daftarKelasUnik = [...new Set(scopedTiket.map(t => t.kelas))].filter(k => k !== '-').sort();
+    const daftarKelasUnik = [...new Set(scopedTiket.map(t => t.kelas))]
+        .filter(k => k !== '-')
+        .sort(compareKelas);
 
     const filteredTiket = scopedTiket.filter(t => {
         const matchSearch =
@@ -260,9 +443,14 @@ const MonitoringLiburan = () => {
         return matchSearch && matchKelas && matchStatus && matchJalur;
     });
 
+    const sortedTiket = sortTiketData(filteredTiket, sortConfig);
+    const totalPages = Math.ceil(sortedTiket.length / itemsPerPage) || 1;
+    const safeCurrentPage = Math.min(currentPage, totalPages);
+    const currentTiket = sortedTiket.slice((safeCurrentPage - 1) * itemsPerPage, safeCurrentPage * itemsPerPage);
+
     const handleExportExcel = () => {
-        if (filteredTiket.length === 0) return alert('Tidak ada data untuk diekspor.');
-        const rows = filteredTiket.map((t, idx) => ({
+        if (sortedTiket.length === 0) return alert('Tidak ada data untuk diekspor.');
+        const rows = sortedTiket.map((t, idx) => ({
             'No': idx + 1,
             'Kode Tiket': t.kode_tiket,
             'Nama Santri': t.nama_santri,
@@ -502,28 +690,42 @@ const MonitoringLiburan = () => {
                             </div>
 
                             <div className="overflow-x-auto">
-                                <table className="w-full text-sm text-left min-w-[900px]">
-                                    <thead className="text-[11px] text-gray-500 uppercase bg-gray-50 border-b">
+                                <table className="w-full text-sm text-left min-w-[950px]">
+                                    <thead className="text-[11px] text-gray-500 uppercase tracking-wider bg-gray-50 border-b select-none">
                                         <tr>
-                                            <th className="px-5 py-3.5">Santri & Kelas</th>
-                                            <th className="px-5 py-3.5">Kota Asal</th>
-                                            <th className="px-5 py-3.5">Jalur Perpulangan</th>
-                                            <th className="px-5 py-3.5">Status Terkini</th>
+                                            <th className="px-5 py-3.5 cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => handleSort('nama_santri')}>
+                                                <div className="flex items-center gap-1.5">Santri {getSortIcon('nama_santri')}</div>
+                                            </th>
+                                            <th className="px-5 py-3.5 cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => handleSort('kelas')}>
+                                                <div className="flex items-center gap-1.5">Kelas {getSortIcon('kelas')}</div>
+                                            </th>
+                                            <th className="px-5 py-3.5 cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => handleSort('kota_asal')}>
+                                                <div className="flex items-center gap-1.5">Kota Asal {getSortIcon('kota_asal')}</div>
+                                            </th>
+                                            <th className="px-5 py-3.5 cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => handleSort('jalur')}>
+                                                <div className="flex items-center gap-1.5">Jalur Perpulangan {getSortIcon('jalur')}</div>
+                                            </th>
+                                            <th className="px-5 py-3.5 cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => handleSort('status')}>
+                                                <div className="flex items-center gap-1.5">Status Terkini {getSortIcon('status')}</div>
+                                            </th>
                                             <th className="px-5 py-3.5 text-right">Bagikan E-Tiket</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         {isLoadingData ? (
-                                            <tr><td colSpan="5" className="py-12 text-center text-gray-500"><Loader2 className="w-7 h-7 animate-spin mx-auto text-emerald-500 mb-2" /> Memuat data...</td></tr>
-                                        ) : filteredTiket.length === 0 ? (
-                                            <tr><td colSpan="5" className="py-10 text-center text-gray-500">Data santri tidak ditemukan pada filter ini.</td></tr>
-                                        ) : filteredTiket.slice(0, 150).map((item) => {
+                                            <tr><td colSpan="6" className="py-12 text-center text-gray-500"><Loader2 className="w-7 h-7 animate-spin mx-auto text-emerald-500 mb-2" /> Memuat data...</td></tr>
+                                        ) : currentTiket.length === 0 ? (
+                                            <tr><td colSpan="6" className="py-10 text-center text-gray-500">Data santri tidak ditemukan pada filter ini.</td></tr>
+                                        ) : currentTiket.map((item) => {
                                             const waHref = getWaTiketLink(item);
                                             return (
                                                 <tr key={item.id} className="border-b border-gray-50 hover:bg-emerald-50/30">
                                                     <td className="px-5 py-3.5">
                                                         <div className="font-bold text-gray-900">{item.nama_santri}</div>
-                                                        <div className="text-xs text-gray-500 mt-0.5">Kelas {item.kelas} • <span className="font-mono font-bold text-emerald-700">{item.kode_tiket}</span></div>
+                                                        <div className="text-xs text-emerald-700 mt-0.5 font-mono font-bold">{item.kode_tiket}</div>
+                                                    </td>
+                                                    <td className="px-5 py-3.5 font-bold text-gray-700">
+                                                        {item.kelas !== '-' ? `Kelas ${item.kelas}` : '-'}
                                                     </td>
                                                     <td className="px-5 py-3.5 text-gray-700 font-medium">{item.kota_asal}</td>
                                                     <td className="px-5 py-3.5">
@@ -567,6 +769,15 @@ const MonitoringLiburan = () => {
                                     </tbody>
                                 </table>
                             </div>
+
+                            <PaginationControls
+                                currentPage={safeCurrentPage}
+                                totalPages={totalPages}
+                                totalItems={sortedTiket.length}
+                                itemsPerPage={itemsPerPage}
+                                onPageChange={setCurrentPage}
+                                onItemsPerPageChange={setItemsPerPage}
+                            />
                         </div>
                     )}
 
