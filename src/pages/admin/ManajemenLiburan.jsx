@@ -4,7 +4,7 @@ import {
     Calendar, Bus, QrCode, Users, Plus, Search, Download, CheckCircle2,
     Clock, ShieldCheck, ClipboardCheck, Home, AlertTriangle, Loader2,
     X, UserPlus, Trash2, RefreshCw, MapPin, Phone, FileSpreadsheet, LogOut,
-    ChevronUp, ChevronDown, ChevronLeft, ChevronRight
+    ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Pencil
 } from 'lucide-react';
 import { supabase } from '../../services/supabaseClient';
 import * as XLSX from 'xlsx';
@@ -18,6 +18,14 @@ const STATUS_ORDER = {
     SUDAH_PULANG: 4,
     TIBA_DI_GERBANG: 5,
     SUDAH_KEMBALI: 6
+};
+
+const toDateTimeLocalValue = (isoString) => {
+    if (!isoString) return '';
+    const date = new Date(isoString);
+    if (isNaN(date.getTime())) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 };
 
 const compareKelas = (kelasA, kelasB) => {
@@ -170,21 +178,30 @@ const ManajemenLiburan = () => {
     const [currentPage, setCurrentPage] = useState(1);
     const [sortConfig, setSortConfig] = useState({ key: 'nama_santri', direction: 'asc' });
 
-    // --- Modal Buat Periode ---
+    // --- Modal Buat / Edit Periode ---
     const [isModalPeriodeBuka, setIsModalPeriodeBuka] = useState(false);
+    const [editingPeriodeId, setEditingPeriodeId] = useState(null);
     const [formPeriode, setFormPeriode] = useState({
         nama_periode: '',
         tanggal_mulai: '',
-        batas_kembali: ''
+        batas_kembali: '',
+        is_active: true
     });
     const [isSavingPeriode, setIsSavingPeriode] = useState(false);
 
-    // --- Modal Tambah/Edit Konsulat ---
+    // --- Modal Hapus Periode ---
+    const [periodeUntukHapus, setPeriodeUntukHapus] = useState(null);
+    const [konfirmasiHapusChecked, setKonfirmasiHapusChecked] = useState(false);
+    const [isDeletingPeriode, setIsDeletingPeriode] = useState(false);
+
+    // --- Modal Tambah / Edit Konsulat ---
     const [isModalKonsulatBuka, setIsModalKonsulatBuka] = useState(false);
+    const [editingKonsulatId, setEditingKonsulatId] = useState(null);
     const [formKonsulat, setFormKonsulat] = useState({
         nama_rombongan: '',
         pj_nama: '',
-        pj_wa: ''
+        pj_wa: '',
+        kode_konsulat: ''
     });
     const [isSavingKonsulat, setIsSavingKonsulat] = useState(false);
 
@@ -217,7 +234,7 @@ const ManajemenLiburan = () => {
         setCurrentPage(1);
     }, [searchQuery, filterKelas, filterStatus, filterJalur, selectedPeriodeId]);
 
-    const fetchPeriode = async () => {
+    const fetchPeriode = async (preferredId = undefined) => {
         setIsLoadingPeriode(true);
         try {
             const { data, error } = await supabase
@@ -226,9 +243,20 @@ const ManajemenLiburan = () => {
                 .order('created_at', { ascending: false });
 
             if (error) throw error;
-            setListPeriode(data || []);
-            if (data && data.length > 0 && !selectedPeriodeId) {
-                const aktif = data.find(p => p.is_active) || data[0];
+            const rows = data || [];
+            setListPeriode(rows);
+
+            if (preferredId === null) {
+                if (rows.length > 0) {
+                    const aktif = rows.find(p => p.is_active) || rows[0];
+                    setSelectedPeriodeId(aktif.id);
+                } else {
+                    setSelectedPeriodeId('');
+                }
+            } else if (preferredId) {
+                setSelectedPeriodeId(preferredId);
+            } else if (rows.length > 0 && !selectedPeriodeId) {
+                const aktif = rows.find(p => p.is_active) || rows[0];
                 setSelectedPeriodeId(aktif.id);
             }
         } catch (err) {
@@ -303,37 +331,135 @@ const ManajemenLiburan = () => {
         }
     };
 
-    // --- Buat Periode Liburan Baru ---
+    // --- Modal Tambah / Edit Periode Liburan ---
+    const bukaModalTambahPeriode = () => {
+        setEditingPeriodeId(null);
+        setFormPeriode({
+            nama_periode: '',
+            tanggal_mulai: '',
+            batas_kembali: '',
+            is_active: true
+        });
+        setIsModalPeriodeBuka(true);
+    };
+
+    const bukaModalEditPeriode = (periode) => {
+        setEditingPeriodeId(periode.id);
+        setFormPeriode({
+            nama_periode: periode.nama_periode || '',
+            tanggal_mulai: toDateTimeLocalValue(periode.tanggal_mulai),
+            batas_kembali: toDateTimeLocalValue(periode.batas_kembali),
+            is_active: periode.is_active !== false
+        });
+        setIsModalPeriodeBuka(true);
+    };
+
+    const tutupModalPeriode = () => {
+        if (isSavingPeriode) return;
+        setIsModalPeriodeBuka(false);
+        setEditingPeriodeId(null);
+    };
+
     const handleSimpanPeriode = async (e) => {
         e.preventDefault();
-        if (!formPeriode.nama_periode || !formPeriode.tanggal_mulai || !formPeriode.batas_kembali) {
+        if (!formPeriode.nama_periode.trim() || !formPeriode.tanggal_mulai || !formPeriode.batas_kembali) {
             return alert('Lengkapi semua data periode liburan.');
+        }
+
+        const mulaiMs = new Date(formPeriode.tanggal_mulai).getTime();
+        const kembaliMs = new Date(formPeriode.batas_kembali).getTime();
+        if (kembaliMs <= mulaiMs) {
+            return alert('Batas waktu kembali harus setelah jadwal mulai perpulangan.');
         }
 
         setIsSavingPeriode(true);
         try {
-            const { data, error } = await supabase
-                .from('periode_liburan')
-                .insert([{
-                    nama_periode: formPeriode.nama_periode.trim(),
-                    tanggal_mulai: new Date(formPeriode.tanggal_mulai).toISOString(),
-                    batas_kembali: new Date(formPeriode.batas_kembali).toISOString(),
-                    is_active: true
-                }])
-                .select()
-                .single();
+            const payload = {
+                nama_periode: formPeriode.nama_periode.trim(),
+                tanggal_mulai: new Date(formPeriode.tanggal_mulai).toISOString(),
+                batas_kembali: new Date(formPeriode.batas_kembali).toISOString(),
+                is_active: formPeriode.is_active
+            };
 
-            if (error) throw error;
+            if (editingPeriodeId) {
+                const { error } = await supabase
+                    .from('periode_liburan')
+                    .update(payload)
+                    .eq('id', editingPeriodeId);
 
-            setIsModalPeriodeBuka(false);
-            setFormPeriode({ nama_periode: '', tanggal_mulai: '', batas_kembali: '' });
-            await fetchPeriode();
-            setSelectedPeriodeId(data.id);
+                if (error) throw error;
+
+                setIsModalPeriodeBuka(false);
+                setEditingPeriodeId(null);
+                setFormPeriode({ nama_periode: '', tanggal_mulai: '', batas_kembali: '', is_active: true });
+                await fetchPeriode();
+            } else {
+                const { data, error } = await supabase
+                    .from('periode_liburan')
+                    .insert([payload])
+                    .select()
+                    .single();
+
+                if (error) throw error;
+
+                setIsModalPeriodeBuka(false);
+                setFormPeriode({ nama_periode: '', tanggal_mulai: '', batas_kembali: '', is_active: true });
+                await fetchPeriode(data.id);
+            }
         } catch (err) {
             console.error(err);
-            alert('Gagal membuat periode liburan: ' + err.message);
+            alert(`Gagal ${editingPeriodeId ? 'memperbarui' : 'membuat'} periode liburan: ` + err.message);
         } finally {
             setIsSavingPeriode(false);
+        }
+    };
+
+    // --- Modal & Eksekusi Hapus Periode Liburan ---
+    const bukaModalHapusPeriode = (periode) => {
+        setKonfirmasiHapusChecked(false);
+        setPeriodeUntukHapus(periode);
+    };
+
+    const tutupModalHapusPeriode = () => {
+        if (isDeletingPeriode) return;
+        setPeriodeUntukHapus(null);
+        setKonfirmasiHapusChecked(false);
+    };
+
+    const handleHapusPeriode = async () => {
+        if (!periodeUntukHapus || !konfirmasiHapusChecked) return;
+        setIsDeletingPeriode(true);
+        try {
+            const targetId = periodeUntukHapus.id;
+
+            // Hapus data turunan lebih dulu agar aman tanpa bergantung pada ON DELETE CASCADE
+            const { error: tiketErr } = await supabase
+                .from('perpulangan_liburan')
+                .delete()
+                .eq('periode_id', targetId);
+            if (tiketErr) throw tiketErr;
+
+            const { error: konsulatErr } = await supabase
+                .from('rombongan_konsulat')
+                .delete()
+                .eq('periode_id', targetId);
+            if (konsulatErr) throw konsulatErr;
+
+            const { error: periodeErr } = await supabase
+                .from('periode_liburan')
+                .delete()
+                .eq('id', targetId);
+            if (periodeErr) throw periodeErr;
+
+            setPeriodeUntukHapus(null);
+            setKonfirmasiHapusChecked(false);
+            setTabAktif('MONITORING');
+            await fetchPeriode(null);
+        } catch (err) {
+            console.error('Gagal menghapus periode liburan:', err);
+            alert('Gagal menghapus periode liburan: ' + err.message);
+        } finally {
+            setIsDeletingPeriode(false);
         }
     };
 
@@ -416,31 +542,68 @@ const ManajemenLiburan = () => {
         }
     };
 
-    // --- Tambah Rombongan Konsulat ---
+    // --- Modal Tambah / Edit Rombongan Konsulat ---
+    const bukaModalTambahKonsulat = () => {
+        setEditingKonsulatId(null);
+        setFormKonsulat({ nama_rombongan: '', pj_nama: '', pj_wa: '', kode_konsulat: '' });
+        setIsModalKonsulatBuka(true);
+    };
+
+    const bukaModalEditKonsulat = (konsulat) => {
+        setEditingKonsulatId(konsulat.id);
+        setFormKonsulat({
+            nama_rombongan: konsulat.nama_rombongan || '',
+            pj_nama: konsulat.pj_nama || '',
+            pj_wa: konsulat.pj_wa || '',
+            kode_konsulat: konsulat.kode_konsulat || ''
+        });
+        setIsModalKonsulatBuka(true);
+    };
+
+    const tutupModalKonsulat = () => {
+        if (isSavingKonsulat) return;
+        setIsModalKonsulatBuka(false);
+        setEditingKonsulatId(null);
+    };
+
     const handleSimpanKonsulat = async (e) => {
         e.preventDefault();
         if (!formKonsulat.nama_rombongan.trim()) return alert('Nama rombongan wajib diisi.');
         setIsSavingKonsulat(true);
         try {
-            const kodeUnik = `KSL-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
-            const { error } = await supabase
-                .from('rombongan_konsulat')
-                .insert([{
-                    periode_id: selectedPeriodeId,
-                    kode_konsulat: kodeUnik,
-                    nama_rombongan: formKonsulat.nama_rombongan.trim(),
-                    pj_nama: formKonsulat.pj_nama.trim(),
-                    pj_wa: formKonsulat.pj_wa.trim()
-                }]);
+            if (editingKonsulatId) {
+                const { error } = await supabase
+                    .from('rombongan_konsulat')
+                    .update({
+                        nama_rombongan: formKonsulat.nama_rombongan.trim(),
+                        pj_nama: formKonsulat.pj_nama.trim(),
+                        pj_wa: formKonsulat.pj_wa.trim()
+                    })
+                    .eq('id', editingKonsulatId);
 
-            if (error) throw error;
+                if (error) throw error;
+            } else {
+                const kodeUnik = `KSL-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+                const { error } = await supabase
+                    .from('rombongan_konsulat')
+                    .insert([{
+                        periode_id: selectedPeriodeId,
+                        kode_konsulat: kodeUnik,
+                        nama_rombongan: formKonsulat.nama_rombongan.trim(),
+                        pj_nama: formKonsulat.pj_nama.trim(),
+                        pj_wa: formKonsulat.pj_wa.trim()
+                    }]);
+
+                if (error) throw error;
+            }
 
             setIsModalKonsulatBuka(false);
-            setFormKonsulat({ nama_rombongan: '', pj_nama: '', pj_wa: '' });
+            setEditingKonsulatId(null);
+            setFormKonsulat({ nama_rombongan: '', pj_nama: '', pj_wa: '', kode_konsulat: '' });
             fetchDetailPeriode(selectedPeriodeId);
         } catch (err) {
             console.error(err);
-            alert('Gagal menambah rombongan konsulat: ' + err.message);
+            alert(`Gagal ${editingKonsulatId ? 'memperbarui' : 'menambah'} rombongan konsulat: ` + err.message);
         } finally {
             setIsSavingKonsulat(false);
         }
@@ -459,6 +622,88 @@ const ManajemenLiburan = () => {
         } catch (err) {
             alert('Gagal menghapus rombongan.');
         }
+    };
+
+    // --- Export Excel Daftar Anggota per Rombongan Konsulat ---
+    const handleExportExcelKonsulat = (konsulat) => {
+        const anggota = dataTiket
+            .filter(t => t.konsulat_id === konsulat.id)
+            .sort((a, b) => {
+                const klsCmp = compareKelas(a.kelas, b.kelas);
+                if (klsCmp !== 0) return klsCmp;
+                return String(a.nama_santri || '').localeCompare(String(b.nama_santri || ''), 'id');
+            });
+
+        if (anggota.length === 0) {
+            return alert(`Rombongan "${konsulat.nama_rombongan}" belum memiliki anggota santri untuk diekspor.`);
+        }
+
+        const periodeObj = listPeriode.find(p => p.id === selectedPeriodeId);
+        const fmtWaktu = (val) => val ? new Date(val).toLocaleString('id-ID') : '-';
+
+        const sheetRows = [
+            ['DAFTAR ANGGOTA ROMBONGAN KONSULAT'],
+            ['Periode Liburan', periodeObj?.nama_periode || '-'],
+            ['Nama Rombongan', konsulat.nama_rombongan || '-'],
+            ['Kode QR Master', konsulat.kode_konsulat || '-'],
+            ['Koordinator / PJ', konsulat.pj_nama || '-'],
+            ['No. WA PJ', konsulat.pj_wa || '-'],
+            ['Jumlah Anggota', `${anggota.length} Santri`],
+            [],
+            [
+                'No', 'Kode Tiket', 'Nama Santri', 'Kelas', 'Jenis Kelamin',
+                'Kota Asal', 'No. WA Wali', 'Status Terkini',
+                'Scan Panitia Pulang', 'Scan Security Pulang',
+                'Scan Security Kembali', 'Scan Panitia Kembali', 'Keterangan Kembali'
+            ],
+            ...anggota.map((t, idx) => [
+                idx + 1,
+                t.kode_tiket,
+                t.nama_santri,
+                t.kelas,
+                t.gender,
+                t.kota_asal,
+                t.wa_wali,
+                t.status.replace(/_/g, ' '),
+                fmtWaktu(t.waktu_scan_panitia_pulang),
+                fmtWaktu(t.waktu_scan_security_pulang),
+                fmtWaktu(t.waktu_scan_security_kembali),
+                fmtWaktu(t.waktu_scan_panitia_kembali),
+                t.is_terlambat ? 'TERLAMBAT' : (t.waktu_scan_security_kembali ? 'TEPAT WAKTU' : '-')
+            ])
+        ];
+
+        const ws = XLSX.utils.aoa_to_sheet(sheetRows);
+        ws['!cols'] = [
+            { wch: 5 },  // No
+            { wch: 14 }, // Kode Tiket
+            { wch: 28 }, // Nama Santri
+            { wch: 10 }, // Kelas
+            { wch: 13 }, // Jenis Kelamin
+            { wch: 18 }, // Kota Asal
+            { wch: 16 }, // No WA Wali
+            { wch: 18 }, // Status Terkini
+            { wch: 20 }, // Scan Panitia Pulang
+            { wch: 20 }, // Scan Security Pulang
+            { wch: 20 }, // Scan Security Kembali
+            { wch: 20 }, // Scan Panitia Kembali
+            { wch: 16 }  // Keterangan Kembali
+        ];
+
+        const sheetName = String(konsulat.nama_rombongan || 'Anggota')
+            .replace(/[\\/?*[\]:]/g, ' ')
+            .trim()
+            .slice(0, 31) || 'Anggota';
+
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, sheetName);
+
+        const safeFileName = String(konsulat.nama_rombongan || 'Konsulat')
+            .replace(/[^\w\s-]/g, '')
+            .trim()
+            .replace(/\s+/g, '_');
+
+        XLSX.writeFile(wb, `Anggota_${konsulat.kode_konsulat}_${safeFileName}_${new Date().toISOString().slice(0, 10)}.xlsx`);
     };
 
     // --- Buka Modal Atur Anggota Konsulat ---
@@ -706,13 +951,15 @@ const ManajemenLiburan = () => {
                             className="px-4 py-2.5 bg-white border border-gray-300 rounded-xl text-sm font-bold text-gray-800 shadow-sm focus:ring-2 focus:ring-emerald-500"
                         >
                             {listPeriode.map(p => (
-                                <option key={p.id} value={p.id}>{p.nama_periode}</option>
+                                <option key={p.id} value={p.id}>
+                                    {p.nama_periode}{p.is_active ? '' : ' (Nonaktif)'}
+                                </option>
                             ))}
                         </select>
                     )}
 
                     <button
-                        onClick={() => setIsModalPeriodeBuka(true)}
+                        onClick={bukaModalTambahPeriode}
                         className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-bold flex items-center gap-2 shadow-sm transition-colors"
                     >
                         <Plus size={18} /> Periode Baru
@@ -729,7 +976,7 @@ const ManajemenLiburan = () => {
                         Buat periode liburan terlebih dahulu untuk menghasilkan tiket QR santri dan mengatur rombongan konsulat.
                     </p>
                     <button
-                        onClick={() => setIsModalPeriodeBuka(true)}
+                        onClick={bukaModalTambahPeriode}
                         className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-bold inline-flex items-center gap-2"
                     >
                         <Plus size={18} /> Buat Periode Pertama
@@ -737,12 +984,16 @@ const ManajemenLiburan = () => {
                 </div>
             ) : periodeAktifObj && (
                 <>
-                    {/* Banner Info Periode & Tombol Generate Tiket */}
+                    {/* Banner Info Periode & Tombol Aksi */}
                     <div className="bg-white border border-gray-200 rounded-2xl p-4 md:p-5 mb-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
                         <div className="space-y-1">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                                 <span className="text-base font-black text-gray-800">{periodeAktifObj.nama_periode}</span>
-                                <span className="px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded text-[10px] font-bold">AKTIF</span>
+                                {periodeAktifObj.is_active ? (
+                                    <span className="px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded text-[10px] font-bold">AKTIF</span>
+                                ) : (
+                                    <span className="px-2 py-0.5 bg-gray-100 text-gray-600 border border-gray-200 rounded text-[10px] font-bold">NONAKTIF</span>
+                                )}
                             </div>
                             <div className="text-xs text-gray-500 flex flex-wrap gap-x-4 gap-y-1">
                                 <span>Mulai Pulang: <strong className="text-gray-700">{new Date(periodeAktifObj.tanggal_mulai).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}</strong></span>
@@ -751,6 +1002,20 @@ const ManajemenLiburan = () => {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2.5">
+                            <button
+                                onClick={() => bukaModalEditPeriode(periodeAktifObj)}
+                                className="px-3.5 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors"
+                            >
+                                <Pencil size={14} /> Edit Periode
+                            </button>
+                            <button
+                                onClick={() => bukaModalHapusPeriode(periodeAktifObj)}
+                                disabled={isLoadingData}
+                                className="px-3.5 py-2 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                                title="Hapus Periode Liburan"
+                            >
+                                <Trash2 size={14} /> Hapus
+                            </button>
                             <button
                                 onClick={() => fetchDetailPeriode(selectedPeriodeId)}
                                 className="px-3.5 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors"
@@ -975,7 +1240,7 @@ const ManajemenLiburan = () => {
                                     <p className="text-xs text-gray-500">Satu rombongan menggunakan 1 QR Master untuk scan checklist di Panitia dan Security.</p>
                                 </div>
                                 <button
-                                    onClick={() => setIsModalKonsulatBuka(true)}
+                                    onClick={bukaModalTambahKonsulat}
                                     disabled={dataTiket.length === 0}
                                     className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 shadow-sm disabled:opacity-50"
                                 >
@@ -1009,13 +1274,22 @@ const ManajemenLiburan = () => {
                                                             </span>
                                                             <h4 className="font-black text-gray-800 text-lg mt-1.5">{k.nama_rombongan}</h4>
                                                         </div>
-                                                        <button
-                                                            onClick={() => handleHapusKonsulat(k)}
-                                                            className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
-                                                            title="Hapus Rombongan"
-                                                        >
-                                                            <Trash2 size={16} />
-                                                        </button>
+                                                        <div className="flex items-center gap-1 shrink-0">
+                                                            <button
+                                                                onClick={() => bukaModalEditKonsulat(k)}
+                                                                className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                                                                title="Edit Rombongan"
+                                                            >
+                                                                <Pencil size={16} />
+                                                            </button>
+                                                            <button
+                                                                onClick={() => handleHapusKonsulat(k)}
+                                                                className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                                                                title="Hapus Rombongan"
+                                                            >
+                                                                <Trash2 size={16} />
+                                                            </button>
+                                                        </div>
                                                     </div>
 
                                                     <div className="text-xs text-gray-600 space-y-1 mb-4">
@@ -1039,23 +1313,32 @@ const ManajemenLiburan = () => {
                                                     </div>
                                                 </div>
 
-                                                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-gray-100">
+                                                <div className="space-y-2 pt-2 border-t border-gray-100">
+                                                    <div className="grid grid-cols-2 gap-2">
+                                                        <button
+                                                            onClick={() => bukaModalAturAnggota(k)}
+                                                            className="py-2 px-3 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                                                        >
+                                                            <UserPlus size={14} /> Atur Anggota
+                                                        </button>
+                                                        <button
+                                                            onClick={() => setQrPreview({
+                                                                kode: k.kode_konsulat,
+                                                                judul: k.nama_rombongan,
+                                                                subjudul: `PJ: ${k.pj_nama || '-'} (${anggota.length} Santri)`,
+                                                                tipe: 'KONSULAT'
+                                                            })}
+                                                            className="py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                                                        >
+                                                            <QrCode size={14} /> QR Master
+                                                        </button>
+                                                    </div>
                                                     <button
-                                                        onClick={() => bukaModalAturAnggota(k)}
-                                                        className="py-2 px-3 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                                                        onClick={() => handleExportExcelKonsulat(k)}
+                                                        disabled={anggota.length === 0}
+                                                        className="w-full py-2 px-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                                     >
-                                                        <UserPlus size={14} /> Atur Anggota
-                                                    </button>
-                                                    <button
-                                                        onClick={() => setQrPreview({
-                                                            kode: k.kode_konsulat,
-                                                            judul: k.nama_rombongan,
-                                                            subjudul: `PJ: ${k.pj_nama || '-'} (${anggota.length} Santri)`,
-                                                            tipe: 'KONSULAT'
-                                                        })}
-                                                        className="py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
-                                                    >
-                                                        <QrCode size={14} /> QR Master
+                                                        <FileSpreadsheet size={14} /> Export Excel Anggota ({anggota.length})
                                                     </button>
                                                 </div>
                                             </div>
@@ -1068,13 +1351,15 @@ const ManajemenLiburan = () => {
                 </>
             )}
 
-            {/* ==================== MODAL BUAT PERIODE BARU ==================== */}
+            {/* ==================== MODAL BUAT / EDIT PERIODE ==================== */}
             {isModalPeriodeBuka && createPortal(
-                <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-sm" onClick={() => setIsModalPeriodeBuka(false)}>
+                <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-sm" onClick={tutupModalPeriode}>
                     <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden" onClick={(e) => e.stopPropagation()}>
                         <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-gray-50">
-                            <h3 className="font-bold text-gray-800 text-lg">Buat Periode Liburan</h3>
-                            <button onClick={() => setIsModalPeriodeBuka(false)} className="text-gray-400 hover:text-gray-700"><X size={20} /></button>
+                            <h3 className="font-bold text-gray-800 text-lg">
+                                {editingPeriodeId ? 'Edit Periode Liburan' : 'Buat Periode Liburan'}
+                            </h3>
+                            <button onClick={tutupModalPeriode} className="text-gray-400 hover:text-gray-700"><X size={20} /></button>
                         </div>
                         <form onSubmit={handleSimpanPeriode} className="p-6 space-y-4">
                             <div>
@@ -1107,12 +1392,30 @@ const ManajemenLiburan = () => {
                                     onChange={(e) => setFormPeriode({ ...formPeriode, batas_kembali: e.target.value })}
                                     className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500"
                                 />
-                                <p className="text-[11px] text-gray-500 mt-1">Santri yang tiba di gerbang melewati waktu ini otomatis ditandai Terlambat.</p>
+                                <p className="text-[11px] text-gray-500 mt-1">
+                                    Santri yang tiba di gerbang melewati waktu ini otomatis ditandai Terlambat (tidak mengubah status scan yang sudah tercatat).
+                                </p>
                             </div>
+                            {editingPeriodeId && (
+                                <label className="flex items-start gap-2.5 p-3 bg-gray-50 border border-gray-200 rounded-xl cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={formPeriode.is_active}
+                                        onChange={(e) => setFormPeriode({ ...formPeriode, is_active: e.target.checked })}
+                                        className="mt-0.5 w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500"
+                                    />
+                                    <div>
+                                        <div className="text-sm font-bold text-gray-800">Periode Aktif</div>
+                                        <div className="text-[11px] text-gray-500">
+                                            Nonaktifkan jika masa liburan dan kedatangan sudah selesai.
+                                        </div>
+                                    </div>
+                                </label>
+                            )}
                             <div className="pt-2 flex justify-end gap-2">
-                                <button type="button" onClick={() => setIsModalPeriodeBuka(false)} className="px-4 py-2 text-sm font-bold text-gray-600 hover:bg-gray-100 rounded-xl">Batal</button>
+                                <button type="button" onClick={tutupModalPeriode} className="px-4 py-2 text-sm font-bold text-gray-600 hover:bg-gray-100 rounded-xl">Batal</button>
                                 <button type="submit" disabled={isSavingPeriode} className="px-5 py-2 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl disabled:opacity-50">
-                                    {isSavingPeriode ? 'Menyimpan...' : 'Simpan Periode'}
+                                    {isSavingPeriode ? 'Menyimpan...' : (editingPeriodeId ? 'Simpan Perubahan' : 'Simpan Periode')}
                                 </button>
                             </div>
                         </form>
@@ -1121,15 +1424,85 @@ const ManajemenLiburan = () => {
                 document.body
             )}
 
-            {/* ==================== MODAL TAMBAH KONSULAT ==================== */}
+            {/* ==================== MODAL KONFIRMASI HAPUS PERIODE ==================== */}
+            {periodeUntukHapus && createPortal(
+                <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-gray-900/70 backdrop-blur-sm" onClick={tutupModalHapusPeriode}>
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden" onClick={(e) => e.stopPropagation()}>
+                        <div className="px-6 py-4 border-b border-red-100 bg-red-50 flex items-center justify-between">
+                            <h3 className="font-bold text-red-800 text-lg flex items-center gap-2">
+                                <AlertTriangle size={20} /> Hapus Periode Liburan
+                            </h3>
+                            <button onClick={tutupModalHapusPeriode} className="text-red-400 hover:text-red-700"><X size={20} /></button>
+                        </div>
+                        <div className="p-6 space-y-4">
+                            <p className="text-sm text-gray-700 leading-relaxed">
+                                Anda akan menghapus periode <strong className="text-gray-900">"{periodeUntukHapus.nama_periode}"</strong> beserta seluruh data yang terhubung di dalamnya:
+                            </p>
+                            <div className="bg-red-50/70 border border-red-200 rounded-xl p-3.5 text-xs text-red-800 space-y-1">
+                                <div>• <strong>{dataTiket.length}</strong> data E-Tiket & status scan santri</div>
+                                <div>• <strong>{dataKonsulat.length}</strong> rombongan konsulat & QR Master</div>
+                            </div>
+                            <p className="text-xs text-gray-500">
+                                Tindakan ini permanen dan tidak bisa dikembalikan. Jika hanya ingin mengarsipkan liburan yang sudah selesai, gunakan tombol <b>Edit Periode</b> lalu matikan centang <b>Periode Aktif</b>.
+                            </p>
+                            <label className="flex items-start gap-2.5 p-3 bg-gray-50 border border-gray-200 rounded-xl cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={konfirmasiHapusChecked}
+                                    onChange={(e) => setKonfirmasiHapusChecked(e.target.checked)}
+                                    className="mt-0.5 w-4 h-4 text-red-600 rounded focus:ring-red-500"
+                                />
+                                <span className="text-xs font-bold text-gray-800">
+                                    Saya memahami seluruh tiket dan rombongan konsulat pada periode ini akan dihapus permanen.
+                                </span>
+                            </label>
+                        </div>
+                        <div className="px-6 py-4 border-t border-gray-100 bg-gray-50 flex justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={tutupModalHapusPeriode}
+                                disabled={isDeletingPeriode}
+                                className="px-4 py-2 text-sm font-bold text-gray-600 hover:bg-gray-200 rounded-xl disabled:opacity-50"
+                            >
+                                Batal
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleHapusPeriode}
+                                disabled={!konfirmasiHapusChecked || isDeletingPeriode}
+                                className="px-5 py-2 text-sm font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                                {isDeletingPeriode ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
+                                {isDeletingPeriode ? 'Menghapus...' : 'Hapus Permanen'}
+                            </button>
+                        </div>
+                    </div>
+                </div>,
+                document.body
+            )}
+
+            {/* ==================== MODAL TAMBAH / EDIT KONSULAT ==================== */}
             {isModalKonsulatBuka && createPortal(
-                <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-sm" onClick={() => setIsModalKonsulatBuka(false)}>
+                <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-sm" onClick={tutupModalKonsulat}>
                     <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden" onClick={(e) => e.stopPropagation()}>
                         <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-gray-50">
-                            <h3 className="font-bold text-gray-800 text-lg">Tambah Rombongan Konsulat</h3>
-                            <button onClick={() => setIsModalKonsulatBuka(false)} className="text-gray-400 hover:text-gray-700"><X size={20} /></button>
+                            <h3 className="font-bold text-gray-800 text-lg">
+                                {editingKonsulatId ? 'Edit Rombongan Konsulat' : 'Tambah Rombongan Konsulat'}
+                            </h3>
+                            <button onClick={tutupModalKonsulat} className="text-gray-400 hover:text-gray-700"><X size={20} /></button>
                         </div>
                         <form onSubmit={handleSimpanKonsulat} className="p-6 space-y-4">
+                            {editingKonsulatId && formKonsulat.kode_konsulat && (
+                                <div className="p-3 bg-blue-50 border border-blue-100 rounded-xl flex items-center justify-between">
+                                    <div>
+                                        <div className="text-[10px] font-bold uppercase text-blue-600">Kode QR Master (Tetap)</div>
+                                        <div className="text-[11px] text-blue-800">Tidak berubah agar QR yang sudah dibagikan tetap valid.</div>
+                                    </div>
+                                    <span className="font-mono text-xs font-black px-2.5 py-1 bg-white text-blue-700 border border-blue-200 rounded-lg">
+                                        {formKonsulat.kode_konsulat}
+                                    </span>
+                                </div>
+                            )}
                             <div>
                                 <label className="block text-sm font-bold text-gray-700 mb-1">Nama Rombongan / Bus <span className="text-red-500">*</span></label>
                                 <input
@@ -1162,9 +1535,9 @@ const ManajemenLiburan = () => {
                                 />
                             </div>
                             <div className="pt-2 flex justify-end gap-2">
-                                <button type="button" onClick={() => setIsModalKonsulatBuka(false)} className="px-4 py-2 text-sm font-bold text-gray-600 hover:bg-gray-100 rounded-xl">Batal</button>
+                                <button type="button" onClick={tutupModalKonsulat} className="px-4 py-2 text-sm font-bold text-gray-600 hover:bg-gray-100 rounded-xl">Batal</button>
                                 <button type="submit" disabled={isSavingKonsulat} className="px-5 py-2 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl disabled:opacity-50">
-                                    {isSavingKonsulat ? 'Menyimpan...' : 'Buat Rombongan'}
+                                    {isSavingKonsulat ? 'Menyimpan...' : (editingKonsulatId ? 'Simpan Perubahan' : 'Buat Rombongan')}
                                 </button>
                             </div>
                         </form>
