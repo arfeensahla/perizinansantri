@@ -39,6 +39,7 @@ import PengajuanMedis from './pages/klinik/PengajuanMedis';
 import StatusPengajuanMedis from './pages/klinik/StatusPengajuanMedis';
 
 import ETiketPublik from './pages/publik/ETiketPublik';
+import EKonsulatPublik from './pages/publik/EKonsulatPublik';
 
 export const AuthContext = createContext(null);
 
@@ -558,14 +559,17 @@ const LandingPortal = ({ onMasukEpass }) => {
 // =====================================================================
 export default function App() {
     const [tiketToken] = useState(() => new URLSearchParams(window.location.search).get('tiket'));
+    const [konsulatToken] = useState(() => new URLSearchParams(window.location.search).get('konsulat'));
+    const isPublicRoute = Boolean(tiketToken || konsulatToken);
+
     const [user, setUser] = useState(null);
-    const [isCheckingSession, setIsCheckingSession] = useState(!tiketToken);
+    const [isCheckingSession, setIsCheckingSession] = useState(!isPublicRoute);
     const [showPortal, setShowPortal] = useState(true);
 
     const fetchedUserId = React.useRef(null);
 
     useEffect(() => {
-        if (tiketToken) return;
+        if (isPublicRoute) return;
 
         const checkActiveSession = async () => {
             const { data: { session } } = await supabase.auth.getSession();
@@ -594,7 +598,7 @@ export default function App() {
         return () => {
             subscription.unsubscribe();
         };
-    }, [tiketToken]);
+    }, [isPublicRoute]);
 
     const fetchUserData = async (userId) => {
         fetchedUserId.current = userId;
@@ -623,6 +627,11 @@ export default function App() {
     // Route publik khusus wali santri (1 token = 1 kartu QR, tanpa login)
     if (tiketToken) {
         return <ETiketPublik token={tiketToken} />;
+    }
+
+    // Route publik khusus PJ rombongan konsulat (1 token = 1 QR Master + daftar anggota, tanpa login)
+    if (konsulatToken) {
+        return <EKonsulatPublik token={konsulatToken} />;
     }
 
     if (isCheckingSession) {
