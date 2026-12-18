@@ -111,6 +111,7 @@ const MonitoringLiburan = () => {
     const isAdmin = user?.role === 'ADMIN';
     const isSekretaris = user?.role === 'SEKRETARIS_MUDIR';
     const isWalikelas = user?.role === 'WALIKELAS';
+    const canAccessKonsulatMaster = isAdmin || isSekretaris;
     const showShareColumn = isAdmin || isWalikelas;
 
     const [listPeriode, setListPeriode] = useState([]);
@@ -237,7 +238,8 @@ const MonitoringLiburan = () => {
     };
 
     const periodeAktifObj = listPeriode.find(p => p.id === selectedPeriodeId);
-    const hasMissingToken = dataTiket.length > 0 && dataTiket.some(t => !t.token_akses);
+    const hasMissingToken = showShareColumn && dataTiket.length > 0 && dataTiket.some(t => !t.token_akses);
+    const hasMissingKonsulatToken = canAccessKonsulatMaster && dataKonsulat.length > 0 && dataKonsulat.some(k => !k.token_akses);
 
     // --- HAK AKSES ---
     const canAccessTiketDanWa = (item) => {
@@ -247,18 +249,16 @@ const MonitoringLiburan = () => {
     };
 
     const canContactPj = (konsulatId) => {
-        if (isAdmin || isSekretaris) return true;
+        if (canAccessKonsulatMaster) return true;
         if (isWalikelas && kelasBimbingan.length > 0) {
             return dataTiket.some(t => t.konsulat_id === konsulatId && kelasBimbingan.includes(t.kelas));
         }
         return false;
     };
 
-    const getPublicTicketUrl = (item) => {
-        if (!canAccessTiketDanWa(item) || !item?.token_akses) return null;
-        const cleanPath = window.location.pathname.replace(/\/index\.html$/i, '').replace(/\/+$/, '');
-        return `${window.location.origin}${cleanPath}/?tiket=${encodeURIComponent(item.token_akses)}`;
-    };
+    const getBaseOriginPath = () => `${window.location.origin}${window.location.pathname.replace(/\/index\.html$/i, '').replace(/\/+$/, '')}`;
+    const getPublicTicketUrl = (item) => (canAccessTiketDanWa(item) && item?.token_akses ? `${getBaseOriginPath()}/?tiket=${encodeURIComponent(item.token_akses)}` : null);
+    const getPublicKonsulatUrl = (konsulat) => (canAccessKonsulatMaster && konsulat?.token_akses ? `${getBaseOriginPath()}/?konsulat=${encodeURIComponent(konsulat.token_akses)}` : null);
 
     const formatWaNumber = (rawPhone) => {
         if (!rawPhone || rawPhone === '-') return null;
@@ -298,13 +298,41 @@ const MonitoringLiburan = () => {
         return `https://wa.me/${cleaned}?text=${encodeURIComponent(pesan)}`;
     };
 
-    const getWaPjLink = (konsulat) => {
+    const getWaPjLink = (konsulat, totalAnggota = 0) => {
         if (!konsulat?.pj_wa || !canContactPj(konsulat.id)) return null;
         const cleaned = formatWaNumber(konsulat.pj_wa);
         if (!cleaned) return null;
-        const labelKode = isAdmin && konsulat.kode_konsulat ? ` (${konsulat.kode_konsulat})` : '';
-        const pesan = `Assalamu'alaikum Wr. Wb. Bapak/Ibu PJ *${konsulat.nama_rombongan}*${labelKode}, saya ingin berkoordinasi terkait rombongan santri.`;
-        return `https://wa.me/${cleaned}?text=${encodeURIComponent(pesan)}`;
+
+        if (canAccessKonsulatMaster) {
+            const namaPeriode = periodeAktifObj?.nama_periode || 'Perpulangan Liburan';
+            const mulaiStr = periodeAktifObj?.tanggal_mulai
+                ? new Date(periodeAktifObj.tanggal_mulai).toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' }) + ' WIB'
+                : '-';
+            const batasStr = periodeAktifObj?.batas_kembali
+                ? new Date(periodeAktifObj.batas_kembali).toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' }) + ' WIB'
+                : '-';
+            const konsulatUrl = getPublicKonsulatUrl(konsulat);
+
+            const bagianLink = konsulatUrl
+                ? `\n\n*Unduh QR Master Rombongan:*\n${konsulatUrl}\n\nMohon klik tautan di atas untuk melihat daftar anggota & mengunduh QR Master rombongan. Tunjukkan QR Master tersebut kepada Panitia dan Pos Security saat keberangkatan maupun kedatangan rombongan. Tautan ini bersifat pribadi khusus PJ/Koordinator, mohon tidak dibagikan ke pihak lain. Terima kasih.`
+                : `\n\nMohon tunjukkan QR Master rombongan kepada Panitia dan Pos Security saat keberangkatan maupun kedatangan rombongan. Terima kasih.`;
+
+            const pesan =
+                `Assalamu'alaikum Wr. Wb.\n` +
+                `Yth. Bapak/Ibu *${konsulat.pj_nama || 'PJ / Koordinator'}*,\n` +
+                `Berikut informasi QR Master Rombongan *${namaPeriode}*:\n\n` +
+                `• *Rombongan:* ${konsulat.nama_rombongan}\n` +
+                `• *Kode Master:* ${konsulat.kode_konsulat}\n` +
+                `• *Jumlah Anggota:* ${totalAnggota} Santri\n` +
+                `• *Mulai Pulang:* ${mulaiStr}\n` +
+                `• *Batas Kembali:* ${batasStr}` +
+                bagianLink;
+
+            return `https://wa.me/${cleaned}?text=${encodeURIComponent(pesan)}`;
+        }
+
+        const pesanKoordinasi = `Assalamu'alaikum Wr. Wb. Bapak/Ibu PJ *${konsulat.nama_rombongan}*, saya ingin berkoordinasi terkait rombongan santri.`;
+        return `https://wa.me/${cleaned}?text=${encodeURIComponent(pesanKoordinasi)}`;
     };
 
     const handleCopyText = async (text, successLabel) => {
@@ -318,10 +346,13 @@ const MonitoringLiburan = () => {
     };
 
     const handleDownloadQR = async () => {
-        if (!qrPreview || !canAccessTiketDanWa(qrPreview)) return;
+        if (!qrPreview) return;
+        const isKonsulat = qrPreview.tipe === 'KONSULAT';
+        if (isKonsulat ? !canAccessKonsulatMaster : !canAccessTiketDanWa(qrPreview.item)) return;
+
         setIsDownloadingQr(true);
         try {
-            const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=400x400&margin=16&data=${encodeURIComponent(qrPreview.kode_tiket)}`;
+            const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=400x400&margin=16&data=${encodeURIComponent(qrPreview.kode)}`;
             const response = await fetch(qrUrl);
             if (!response.ok) throw new Error('Gagal mengambil gambar QR.');
             const blob = await response.blob();
@@ -329,18 +360,18 @@ const MonitoringLiburan = () => {
 
             const canvas = document.createElement('canvas');
             canvas.width = 500;
-            canvas.height = 660;
+            canvas.height = isKonsulat ? 640 : 660;
             const ctx = canvas.getContext('2d');
 
             ctx.fillStyle = '#ffffff';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
-            ctx.fillStyle = '#ecfdf5';
+            ctx.fillStyle = isKonsulat ? '#eff6ff' : '#ecfdf5';
             ctx.fillRect(0, 0, canvas.width, 84);
-            ctx.fillStyle = '#047857';
+            ctx.fillStyle = isKonsulat ? '#1d4ed8' : '#047857';
             ctx.font = 'bold 20px sans-serif';
             ctx.textAlign = 'center';
-            ctx.fillText('E-TIKET PERPULANGAN SANTRI', canvas.width / 2, 42);
-            ctx.fillStyle = '#065f46';
+            ctx.fillText(isKonsulat ? 'QR MASTER ROMBONGAN KONSULAT' : 'E-TIKET PERPULANGAN SANTRI', canvas.width / 2, 42);
+            ctx.fillStyle = isKonsulat ? '#1e40af' : '#065f46';
             ctx.font = '14px sans-serif';
             ctx.fillText(periodeAktifObj?.nama_periode || 'Pondok Pesantren Modern Al-Islam', canvas.width / 2, 68, 460);
 
@@ -349,24 +380,26 @@ const MonitoringLiburan = () => {
 
             ctx.fillStyle = '#111827';
             ctx.font = 'bold 26px monospace';
-            ctx.fillText(qrPreview.kode_tiket, canvas.width / 2, 502);
+            ctx.fillText(qrPreview.kode, canvas.width / 2, 502);
             ctx.fillStyle = '#1f2937';
             ctx.font = 'bold 22px sans-serif';
-            ctx.fillText(qrPreview.nama_santri, canvas.width / 2, 544, 460);
+            ctx.fillText(qrPreview.judul, canvas.width / 2, 544, 460);
             ctx.fillStyle = '#6b7280';
             ctx.font = '16px sans-serif';
-            ctx.fillText(`Kelas ${qrPreview.kelas} • ${qrPreview.kota_asal}`, canvas.width / 2, 574, 460);
+            ctx.fillText(qrPreview.subjudul, canvas.width / 2, 574, 460);
 
-            const jalurLabel = qrPreview.nama_konsulat ? `Jalur: ${qrPreview.nama_konsulat}` : 'Jalur: Penjemputan Orang Tua / Wali';
-            ctx.fillStyle = qrPreview.nama_konsulat ? '#1d4ed8' : '#047857';
-            ctx.font = 'bold 14px sans-serif';
-            ctx.fillText(jalurLabel, canvas.width / 2, 606, 460);
+            if (!isKonsulat && qrPreview.item) {
+                const jalurLabel = qrPreview.item.nama_konsulat ? `Jalur: ${qrPreview.item.nama_konsulat}` : 'Jalur: Penjemputan Orang Tua / Wali';
+                ctx.fillStyle = qrPreview.item.nama_konsulat ? '#1d4ed8' : '#047857';
+                ctx.font = 'bold 14px sans-serif';
+                ctx.fillText(jalurLabel, canvas.width / 2, 606, 460);
+            }
 
             if (periodeAktifObj?.batas_kembali) {
                 const batasStr = new Date(periodeAktifObj.batas_kembali).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
                 ctx.fillStyle = '#b91c1c';
                 ctx.font = 'bold 12px sans-serif';
-                ctx.fillText(`Batas Kembali: ${batasStr} WIB`, canvas.width / 2, 636, 460);
+                ctx.fillText(`Batas Kembali: ${batasStr} WIB`, canvas.width / 2, isKonsulat ? 612 : 636, 460);
             }
 
             const pngBlob = await new Promise((resolve, reject) => {
@@ -375,12 +408,12 @@ const MonitoringLiburan = () => {
 
             const url = URL.createObjectURL(pngBlob);
             const link = document.createElement('a');
-            const safeName = String(qrPreview.nama_santri || 'Santri').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '_');
-            link.download = `ETiket_${qrPreview.kelas}_${safeName}.png`;
+            const safeJudul = String(qrPreview.judul || 'QR').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '_');
+            link.download = `${isKonsulat ? 'QRMaster' : 'ETiket'}_${qrPreview.kode}_${safeJudul}.png`;
             link.href = url;
             link.click();
             setTimeout(() => URL.revokeObjectURL(url), 1000);
-            showNotice('Kartu QR berhasil diunduh.');
+            showNotice('Gambar QR berhasil diunduh.');
         } catch {
             alert('Gagal mengunduh gambar QR. Pastikan koneksi internet stabil.');
         } finally {
@@ -403,7 +436,7 @@ const MonitoringLiburan = () => {
             ['DAFTAR ANGGOTA ROMBONGAN KONSULAT'],
             ['Periode Liburan', periodeAktifObj?.nama_periode || '-'],
             ['Nama Rombongan', konsulat.nama_rombongan || '-'],
-            ...(isAdmin ? [['Kode QR Master', konsulat.kode_konsulat || '-']] : []),
+            ...(canAccessKonsulatMaster ? [['Kode QR Master', konsulat.kode_konsulat || '-']] : []),
             ['Koordinator / PJ', konsulat.pj_nama || '-'],
             ...(allowPjInfo ? [['No. WA PJ', konsulat.pj_wa || '-']] : []),
             ['Cakupan Data', cakupanLabel],
@@ -433,7 +466,7 @@ const MonitoringLiburan = () => {
         XLSX.utils.book_append_sheet(wb, ws, sheetName);
         const safeFile = String(konsulat.nama_rombongan || 'Konsulat').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '_');
         const safeScope = String(cakupanLabel).replace(/[^\w]/g, '_');
-        XLSX.writeFile(wb, `Anggota_${isAdmin ? `${konsulat.kode_konsulat}_` : ''}${safeFile}_${safeScope}.xlsx`);
+        XLSX.writeFile(wb, `Anggota_${canAccessKonsulatMaster ? `${konsulat.kode_konsulat}_` : ''}${safeFile}_${safeScope}.xlsx`);
     };
 
     const handleSort = (key) => {
@@ -530,8 +563,12 @@ const MonitoringLiburan = () => {
         );
     };
 
-    const semuaAnggotaModal = konsulatDetail
-        ? dataTiket.filter(t => t.konsulat_id === konsulatDetail.id).sort((a, b) => compareKelas(a.kelas, b.kelas) || a.nama_santri.localeCompare(b.nama_santri, 'id'))
+    const activeKonsulatDetail = konsulatDetail
+        ? (dataKonsulat.find(k => k.id === konsulatDetail.id) || konsulatDetail)
+        : null;
+
+    const semuaAnggotaModal = activeKonsulatDetail
+        ? dataTiket.filter(t => t.konsulat_id === activeKonsulatDetail.id).sort((a, b) => compareKelas(a.kelas, b.kelas) || a.nama_santri.localeCompare(b.nama_santri, 'id'))
         : [];
     const anggotaKelasSayaModal = isWalikelas && kelasBimbingan.length > 0 ? semuaAnggotaModal.filter(a => kelasBimbingan.includes(a.kelas)) : [];
     const isModalModeKelasSaya = isWalikelas && kelasBimbingan.length > 0 && tabAnggotaModal === 'KELAS_SAYA';
@@ -548,11 +585,21 @@ const MonitoringLiburan = () => {
     const headerTitle = showShareColumn ? 'E-Tiket & Monitoring Liburan' : 'Monitoring Perpulangan Liburan';
     const headerSubtitle = isAdmin
         ? 'Kelola akses E-Tiket QR serta pantau status keberangkatan dan kedatangan santri secara real-time.'
-        : isWalikelas
-            ? 'Bagikan E-Tiket QR ke wali santri dan pantau status kepulangan maupun kedatangan kelas Anda.'
-            : 'Pantauan status keberangkatan dan kedatangan santri pasca liburan secara real-time (mode monitoring).';
+        : isSekretaris
+            ? 'Lihat anggota rombongan, bagikan QR Master ke PJ, serta pantau status keberangkatan dan kedatangan santri.'
+            : isWalikelas
+                ? 'Bagikan E-Tiket QR ke wali santri dan pantau status kepulangan maupun kedatangan kelas Anda.'
+                : 'Pantauan status keberangkatan dan kedatangan santri pasca liburan secara real-time (mode monitoring).';
 
-    const previewPublicUrl = qrPreview ? getPublicTicketUrl(qrPreview) : null;
+    const isPreviewKonsulat = qrPreview?.tipe === 'KONSULAT';
+    const canViewQrPreview = qrPreview
+        ? (isPreviewKonsulat ? canAccessKonsulatMaster : canAccessTiketDanWa(qrPreview.item))
+        : false;
+    const previewPhone = isPreviewKonsulat ? qrPreview?.item?.pj_wa : qrPreview?.item?.wa_wali;
+    const previewPhoneLabel = isPreviewKonsulat ? 'WA PJ' : 'WA Wali';
+    const previewPublicUrl = qrPreview?.item
+        ? (isPreviewKonsulat ? getPublicKonsulatUrl(qrPreview.item) : getPublicTicketUrl(qrPreview.item))
+        : null;
 
     return (
         <div className="animate-fade-in-down p-2 md:p-6 pb-24 max-w-7xl mx-auto">
@@ -589,10 +636,17 @@ const MonitoringLiburan = () => {
                 </div>
             </div>
 
-            {showShareColumn && hasMissingToken && (
+            {hasMissingToken && (
                 <div className="mb-4 p-3.5 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-800 flex items-start gap-2.5">
                     <AlertTriangle size={16} className="shrink-0 mt-0.5 text-amber-600" />
-                    <span>Kolom <strong>token_akses</strong> belum terisi pada sebagian tiket. Jalankan SQL migrasi agar pesan WA otomatis menyertakan link unduh kartu QR.</span>
+                    <span>Kolom <strong>token_akses</strong> belum terisi pada sebagian tiket santri. Jalankan SQL migrasi agar pesan WA otomatis menyertakan link unduh kartu QR.</span>
+                </div>
+            )}
+
+            {hasMissingKonsulatToken && (
+                <div className="mb-4 p-3.5 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-800 flex items-start gap-2.5">
+                    <AlertTriangle size={16} className="shrink-0 mt-0.5 text-amber-600" />
+                    <span>Kolom <strong>token_akses</strong> belum terdeteksi atau masih kosong pada tabel <code>rombongan_konsulat</code>. Jalankan SQL migrasi agar pesan WA PJ otomatis menyertakan link unduh QR Master.</span>
                 </div>
             )}
 
@@ -632,27 +686,15 @@ const MonitoringLiburan = () => {
 
                     {/* Kartu Statistik */}
                     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
-                        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm">
-                            <div className="text-[11px] font-bold text-gray-400 uppercase">Total Santri</div>
-                            <div className="text-2xl font-black text-gray-800 mt-1">{stats.total}</div>
-                        </div>
-                        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm">
-                            <div className="text-[11px] font-bold text-gray-400 uppercase flex items-center gap-1"><Clock size={12} /> Belum Pulang</div>
-                            <div className="text-2xl font-black text-gray-600 mt-1">{stats.belumPulang}</div>
-                        </div>
-                        <div className="bg-amber-50/70 p-4 rounded-2xl border border-amber-200 shadow-sm">
-                            <div className="text-[11px] font-bold text-amber-700 uppercase flex items-center gap-1"><ClipboardCheck size={12} /> Siap Pulang</div>
-                            <div className="text-2xl font-black text-amber-800 mt-1">{stats.siapPulang}</div>
-                        </div>
+                        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm"><div className="text-[11px] font-bold text-gray-400 uppercase">Total Santri</div><div className="text-2xl font-black text-gray-800 mt-1">{stats.total}</div></div>
+                        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm"><div className="text-[11px] font-bold text-gray-400 uppercase flex items-center gap-1"><Clock size={12} /> Belum Pulang</div><div className="text-2xl font-black text-gray-600 mt-1">{stats.belumPulang}</div></div>
+                        <div className="bg-amber-50/70 p-4 rounded-2xl border border-amber-200 shadow-sm"><div className="text-[11px] font-bold text-amber-700 uppercase flex items-center gap-1"><ClipboardCheck size={12} /> Siap Pulang</div><div className="text-2xl font-black text-amber-800 mt-1">{stats.siapPulang}</div></div>
                         <div className="bg-blue-50/70 p-4 rounded-2xl border border-blue-200 shadow-sm">
                             <div className="text-[11px] font-bold text-blue-700 uppercase flex items-center gap-1"><ShieldCheck size={12} /> Sudah Pulang</div>
                             <div className="text-2xl font-black text-blue-800 mt-1">{stats.sudahPulang}</div>
                             {stats.pulangAwal > 0 && <div className="text-[10px] font-bold text-indigo-700 mt-0.5">Termasuk {stats.pulangAwal} Pulang Awal</div>}
                         </div>
-                        <div className="bg-purple-50/70 p-4 rounded-2xl border border-purple-200 shadow-sm">
-                            <div className="text-[11px] font-bold text-purple-700 uppercase flex items-center gap-1"><Home size={12} /> Tiba Gerbang</div>
-                            <div className="text-2xl font-black text-purple-800 mt-1">{stats.tibaGerbang}</div>
-                        </div>
+                        <div className="bg-purple-50/70 p-4 rounded-2xl border border-purple-200 shadow-sm"><div className="text-[11px] font-bold text-purple-700 uppercase flex items-center gap-1"><Home size={12} /> Tiba Gerbang</div><div className="text-2xl font-black text-purple-800 mt-1">{stats.tibaGerbang}</div></div>
                         <div className="bg-emerald-50/70 p-4 rounded-2xl border border-emerald-200 shadow-sm">
                             <div className="text-[11px] font-bold text-emerald-700 uppercase flex items-center gap-1"><CheckCircle2 size={12} /> Sudah Kembali</div>
                             <div className="text-2xl font-black text-emerald-800 mt-1">{stats.sudahKembali}</div>
@@ -752,7 +794,10 @@ const MonitoringLiburan = () => {
                                                         <td className="px-5 py-3.5 text-right">
                                                             {allow ? (
                                                                 <div className="inline-flex items-center gap-2">
-                                                                    <button onClick={() => setQrPreview(item)} className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors">
+                                                                    <button
+                                                                        onClick={() => setQrPreview({ kode: item.kode_tiket, judul: item.nama_santri, subjudul: `Kelas ${item.kelas} • ${item.kota_asal}`, tipe: 'SANTRI', item })}
+                                                                        className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                                                                    >
                                                                         <QrCode size={14} /> Kartu QR
                                                                     </button>
                                                                     {waHref ? (
@@ -811,13 +856,15 @@ const MonitoringLiburan = () => {
                                 const siapAtauKeluar = basisStats.filter(a => ['SIAP_PULANG', 'SUDAH_PULANG', 'PULANG_AWAL', 'TIBA_DI_GERBANG', 'SUDAH_KEMBALI'].includes(a.status)).length;
                                 const sudahKembaliCount = basisStats.filter(a => a.status === 'SUDAH_KEMBALI').length;
                                 const allowPj = canContactPj(k.id);
-                                const waPjHref = allowPj ? getWaPjLink(k) : null;
+                                const waPjHref = allowPj ? getWaPjLink(k, anggota.length) : null;
 
                                 return (
                                     <div key={k.id} className="bg-white border border-gray-200 rounded-2xl p-5 shadow-sm flex flex-col justify-between hover:border-emerald-300 transition-colors">
                                         <div>
-                                            {isAdmin && <span className="text-[10px] font-mono font-black px-2 py-0.5 bg-blue-50 text-blue-700 rounded border border-blue-100">{k.kode_konsulat}</span>}
-                                            <h4 className={`font-black text-gray-800 text-lg ${isAdmin ? 'mt-1.5' : ''}`}>{k.nama_rombongan}</h4>
+                                            {canAccessKonsulatMaster && (
+                                                <span className="text-[10px] font-mono font-black px-2 py-0.5 bg-blue-50 text-blue-700 rounded border border-blue-100">{k.kode_konsulat}</span>
+                                            )}
+                                            <h4 className={`font-black text-gray-800 text-lg ${canAccessKonsulatMaster ? 'mt-1.5' : ''}`}>{k.nama_rombongan}</h4>
                                             <div className="text-xs text-gray-600 space-y-1 mt-2 mb-3">
                                                 <div>PJ / Koordinator: <strong>{k.pj_nama || '-'}</strong></div>
                                                 {allowPj && k.pj_wa && <div className="flex items-center gap-1.5 text-gray-500"><Phone size={12} /> {k.pj_wa}</div>}
@@ -847,16 +894,48 @@ const MonitoringLiburan = () => {
                                                 <div><div className="text-[10px] font-bold text-emerald-600 uppercase">Kembali</div><div className="text-base font-black text-emerald-700">{sudahKembaliCount}</div></div>
                                             </div>
                                         </div>
-                                        <div className="pt-2 border-t border-gray-100 flex items-center gap-2">
-                                            <button onClick={() => bukaModalAnggotaKonsulat(k, anggotaKelasSaya.length)} className="flex-1 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-colors">
-                                                <Eye size={14} /> Lihat Anggota ({isScopedKelasSaya ? anggotaKelasSaya.length : anggota.length})
-                                            </button>
-                                            {waPjHref && (
-                                                <a href={waPjHref} target="_blank" rel="noopener noreferrer" className="py-2 px-3 bg-green-50 hover:bg-green-100 text-green-700 border border-green-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-colors shrink-0">
-                                                    <MessageCircle size={14} /> WA PJ
-                                                </a>
-                                            )}
-                                        </div>
+
+                                        {canAccessKonsulatMaster ? (
+                                            <div className="space-y-2 pt-2 border-t border-gray-100">
+                                                <button onClick={() => bukaModalAnggotaKonsulat(k, 0)} className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-colors">
+                                                    <Eye size={14} /> Lihat Anggota ({anggota.length})
+                                                </button>
+                                                <div className="grid grid-cols-2 gap-2">
+                                                    <button
+                                                        onClick={() => setQrPreview({ kode: k.kode_konsulat, judul: k.nama_rombongan, subjudul: `PJ: ${k.pj_nama || '-'} (${anggota.length} Santri)`, tipe: 'KONSULAT', item: k })}
+                                                        className="py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                                                    >
+                                                        <QrCode size={14} /> QR Master
+                                                    </button>
+                                                    {waPjHref ? (
+                                                        <a
+                                                            href={waPjHref}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="py-2 px-3 bg-green-600 hover:bg-green-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-colors"
+                                                            title={`Kirim pesan lengkap & link QR Master ke WA PJ (${k.pj_nama || k.pj_wa})`}
+                                                        >
+                                                            <MessageCircle size={14} /> Kirim WA PJ
+                                                        </a>
+                                                    ) : (
+                                                        <span className="py-2 px-3 bg-gray-50 text-gray-400 border border-dashed border-gray-200 rounded-xl text-[11px] italic flex items-center justify-center">
+                                                            No. WA PJ kosong
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <div className="pt-2 border-t border-gray-100 flex items-center gap-2">
+                                                <button onClick={() => bukaModalAnggotaKonsulat(k, anggotaKelasSaya.length)} className="flex-1 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-colors">
+                                                    <Eye size={14} /> Lihat Anggota ({isScopedKelasSaya ? anggotaKelasSaya.length : anggota.length})
+                                                </button>
+                                                {waPjHref && (
+                                                    <a href={waPjHref} target="_blank" rel="noopener noreferrer" className="py-2 px-3 bg-green-50 hover:bg-green-100 text-green-700 border border-green-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-colors shrink-0">
+                                                        <MessageCircle size={14} /> WA PJ
+                                                    </a>
+                                                )}
+                                            </div>
+                                        )}
                                     </div>
                                 );
                             })}
@@ -866,19 +945,19 @@ const MonitoringLiburan = () => {
             )}
 
             {/* MODAL DETAIL ANGGOTA KONSULAT */}
-            {konsulatDetail && createPortal(
+            {activeKonsulatDetail && createPortal(
                 <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-gray-900/65 backdrop-blur-sm animate-fade-in" onClick={() => setKonsulatDetail(null)}>
                     <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl overflow-hidden flex flex-col max-h-[88vh] animate-slide-up" onClick={(e) => e.stopPropagation()}>
                         <div className="px-5 md:px-6 py-4 border-b border-gray-100 bg-gray-50 flex items-start justify-between gap-3">
                             <div>
                                 <div className="flex flex-wrap items-center gap-2">
-                                    {isAdmin && <span className="text-[10px] font-mono font-black px-2 py-0.5 bg-blue-100 text-blue-700 rounded">{konsulatDetail.kode_konsulat}</span>}
+                                    {canAccessKonsulatMaster && <span className="text-[10px] font-mono font-black px-2 py-0.5 bg-blue-100 text-blue-700 rounded">{activeKonsulatDetail.kode_konsulat}</span>}
                                     <span className="text-[11px] font-bold text-gray-500">{periodeAktifObj?.nama_periode}</span>
                                 </div>
-                                <h3 className="font-black text-gray-900 text-lg mt-1">{konsulatDetail.nama_rombongan}</h3>
+                                <h3 className="font-black text-gray-900 text-lg mt-1">{activeKonsulatDetail.nama_rombongan}</h3>
                                 <div className="text-xs text-gray-600 mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-                                    <span>PJ: <strong>{konsulatDetail.pj_nama || '-'}</strong></span>
-                                    {canContactPj(konsulatDetail.id) && konsulatDetail.pj_wa && <span className="inline-flex items-center gap-1"><Phone size={11} /> {konsulatDetail.pj_wa}</span>}
+                                    <span>PJ: <strong>{activeKonsulatDetail.pj_nama || '-'}</strong></span>
+                                    {canContactPj(activeKonsulatDetail.id) && activeKonsulatDetail.pj_wa && <span className="inline-flex items-center gap-1"><Phone size={11} /> {activeKonsulatDetail.pj_wa}</span>}
                                 </div>
                             </div>
                             <button onClick={() => setKonsulatDetail(null)} className="p-1.5 text-gray-400 hover:text-gray-700 hover:bg-gray-200 rounded-lg transition-colors shrink-0"><X size={20} /></button>
@@ -893,11 +972,11 @@ const MonitoringLiburan = () => {
                                     </div>
                                 )}
                                 <div className="flex items-center gap-2 sm:ml-auto">
-                                    {getWaPjLink(konsulatDetail) && (
-                                        <a href={getWaPjLink(konsulatDetail)} target="_blank" rel="noopener noreferrer" className="px-3 py-2 bg-green-50 hover:bg-green-100 text-green-700 border border-green-200 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors"><MessageCircle size={14} /> WA PJ</a>
+                                    {!canAccessKonsulatMaster && getWaPjLink(activeKonsulatDetail, semuaAnggotaModal.length) && (
+                                        <a href={getWaPjLink(activeKonsulatDetail, semuaAnggotaModal.length)} target="_blank" rel="noopener noreferrer" className="px-3 py-2 bg-green-50 hover:bg-green-100 text-green-700 border border-green-200 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors"><MessageCircle size={14} /> WA PJ</a>
                                     )}
                                     <button
-                                        onClick={() => handleExportExcelAnggotaKonsulat(konsulatDetail, activeAnggotaBase, isModalModeKelasSaya ? `Kelas ${kelasBimbingan.join(', ')}` : 'Semua Anggota')}
+                                        onClick={() => handleExportExcelAnggotaKonsulat(activeKonsulatDetail, activeAnggotaBase, isModalModeKelasSaya ? `Kelas ${kelasBimbingan.join(', ')}` : 'Semua Anggota')}
                                         disabled={activeAnggotaBase.length === 0}
                                         className="px-3 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
                                     >
@@ -920,7 +999,11 @@ const MonitoringLiburan = () => {
                         <div className="p-4 overflow-y-auto flex-1 bg-gray-50/50 space-y-2">
                             {filteredAnggotaModal.length === 0 ? (
                                 <div className="bg-white border border-gray-200 rounded-xl p-8 text-center text-xs text-gray-500">
-                                    {isModalModeKelasSaya && anggotaKelasSayaModal.length === 0 ? `Tidak ada santri kelas ${kelasBimbingan.join(', ')} di rombongan ini.` : 'Anggota tidak ditemukan.'}
+                                    {semuaAnggotaModal.length === 0
+                                        ? 'Belum ada santri yang terdaftar di rombongan ini.'
+                                        : isModalModeKelasSaya && anggotaKelasSayaModal.length === 0
+                                            ? `Tidak ada santri kelas ${kelasBimbingan.join(', ')} di rombongan ini.`
+                                            : 'Anggota tidak ditemukan.'}
                                 </div>
                             ) : filteredAnggotaModal.map((item, idx) => {
                                 const isKelasSayaItem = isWalikelas && kelasBimbingan.includes(item.kelas);
@@ -946,7 +1029,12 @@ const MonitoringLiburan = () => {
                                             {getStatusBadge(item.status, item.is_terlambat)}
                                             {allow && (
                                                 <>
-                                                    <button onClick={() => setQrPreview(item)} className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors"><QrCode size={13} /> QR</button>
+                                                    <button
+                                                        onClick={() => setQrPreview({ kode: item.kode_tiket, judul: item.nama_santri, subjudul: `Kelas ${item.kelas} • ${item.kota_asal}`, tipe: 'SANTRI', item })}
+                                                        className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+                                                    >
+                                                        <QrCode size={13} /> QR
+                                                    </button>
                                                     {waWaliHref && (
                                                         <a href={waWaliHref} target="_blank" rel="noopener noreferrer" className="px-2.5 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors"><MessageCircle size={13} /> WA Wali</a>
                                                     )}
@@ -967,37 +1055,40 @@ const MonitoringLiburan = () => {
                 document.body
             )}
 
-            {/* MODAL PREVIEW KARTU QR (RINGKAS: 1 TOMBOL UTAMA) */}
-            {qrPreview && canAccessTiketDanWa(qrPreview) && createPortal(
+            {/* MODAL PREVIEW QR (SANTRI & QR MASTER KONSULAT) */}
+            {qrPreview && canViewQrPreview && createPortal(
                 <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-gray-900/70 backdrop-blur-sm animate-fade-in" onClick={() => setQrPreview(null)}>
                     <div className="bg-white rounded-3xl shadow-2xl w-full max-w-sm overflow-hidden text-center animate-slide-up" onClick={(e) => e.stopPropagation()}>
-                        <div className="px-6 py-4 border-b bg-emerald-50 border-emerald-100 flex items-center justify-between">
-                            <span className="text-xs font-black uppercase tracking-wider text-emerald-700">E-Tiket Perpulangan Santri</span>
+                        <div className={`px-6 py-4 border-b flex items-center justify-between ${isPreviewKonsulat ? 'bg-blue-50 border-blue-100' : 'bg-emerald-50 border-emerald-100'}`}>
+                            <span className={`text-xs font-black uppercase tracking-wider ${isPreviewKonsulat ? 'text-blue-700' : 'text-emerald-700'}`}>
+                                {isPreviewKonsulat ? 'QR Master Konsulat' : 'E-Tiket Perpulangan Santri'}
+                            </span>
                             <button onClick={() => setQrPreview(null)} className="text-gray-400 hover:text-gray-700"><X size={20} /></button>
                         </div>
                         <div className="p-6">
                             <div className="bg-white p-4 rounded-2xl border-2 border-dashed border-gray-200 inline-block mb-4">
                                 <img
-                                    src={`https://api.qrserver.com/v1/create-qr-code/?size=250x250&margin=10&data=${encodeURIComponent(qrPreview.kode_tiket)}`}
-                                    alt={qrPreview.kode_tiket}
+                                    src={`https://api.qrserver.com/v1/create-qr-code/?size=250x250&margin=10&data=${encodeURIComponent(qrPreview.kode)}`}
+                                    alt={qrPreview.kode}
                                     className="w-52 h-52 mx-auto"
                                 />
                             </div>
-                            <div className="font-mono font-black text-xl text-gray-900 tracking-wider">{qrPreview.kode_tiket}</div>
-                            <div className="font-bold text-base text-gray-800 mt-1">{qrPreview.nama_santri}</div>
-                            <div className="text-xs text-gray-500 mt-0.5">Kelas {qrPreview.kelas} • {qrPreview.kota_asal}</div>
-                            {qrPreview.nama_konsulat && (
+                            <div className="font-mono font-black text-xl text-gray-900 tracking-wider">{qrPreview.kode}</div>
+                            <div className="font-bold text-base text-gray-800 mt-1">{qrPreview.judul}</div>
+                            <div className="text-xs text-gray-500 mt-0.5">{qrPreview.subjudul}</div>
+
+                            {!isPreviewKonsulat && qrPreview.item?.nama_konsulat && (
                                 <div className="mt-2 inline-flex items-center gap-1 px-2.5 py-1 bg-blue-50 text-blue-700 rounded-lg text-xs font-bold">
-                                    <Bus size={13} /> {qrPreview.nama_konsulat}
+                                    <Bus size={13} /> {qrPreview.item.nama_konsulat}
                                 </div>
                             )}
 
-                            {qrPreview.wa_wali && qrPreview.wa_wali !== '-' && (
+                            {previewPhone && previewPhone !== '-' && (
                                 <div className="mt-4 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
-                                    <span className="text-gray-500">WA Wali: <strong className="text-gray-800 font-mono">{qrPreview.wa_wali}</strong></span>
+                                    <span className="text-gray-500">{previewPhoneLabel}: <strong className="text-gray-800 font-mono">{previewPhone}</strong></span>
                                     <button
                                         type="button"
-                                        onClick={() => handleCopyText(qrPreview.wa_wali, `Nomor WA wali (${qrPreview.wa_wali}) disalin.`)}
+                                        onClick={() => handleCopyText(previewPhone, `Nomor ${previewPhoneLabel} (${previewPhone}) disalin.`)}
                                         className="px-2 py-1 bg-white border border-gray-200 hover:bg-emerald-50 text-emerald-700 rounded-lg font-bold inline-flex items-center gap-1"
                                     >
                                         <Copy size={12} /> Salin
@@ -1013,16 +1104,16 @@ const MonitoringLiburan = () => {
                                     className="w-full py-3 bg-gray-900 hover:bg-gray-800 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-colors disabled:opacity-60"
                                 >
                                     {isDownloadingQr ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
-                                    {isDownloadingQr ? 'Menyiapkan PNG...' : 'Unduh Kartu QR (PNG)'}
+                                    {isDownloadingQr ? 'Menyiapkan PNG...' : 'Unduh Gambar QR (PNG)'}
                                 </button>
 
                                 {previewPublicUrl && (
                                     <button
                                         type="button"
-                                        onClick={() => handleCopyText(previewPublicUrl, 'Link e-tiket pribadi disalin ke clipboard.')}
+                                        onClick={() => handleCopyText(previewPublicUrl, `Link ${isPreviewKonsulat ? 'QR Master rombongan' : 'e-tiket pribadi'} disalin ke clipboard.`)}
                                         className="text-xs font-bold text-blue-600 hover:text-blue-800 inline-flex items-center gap-1.5"
                                     >
-                                        <Link2 size={13} /> Salin link e-tiket
+                                        <Link2 size={13} /> {isPreviewKonsulat ? 'Salin link QR Master' : 'Salin link e-tiket'}
                                     </button>
                                 )}
                             </div>
