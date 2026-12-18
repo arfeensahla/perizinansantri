@@ -38,6 +38,8 @@ import DashboardKlinik from './pages/klinik/DashboardKlinik';
 import PengajuanMedis from './pages/klinik/PengajuanMedis';
 import StatusPengajuanMedis from './pages/klinik/StatusPengajuanMedis';
 
+import ETiketPublik from './pages/publik/ETiketPublik';
+
 export const AuthContext = createContext(null);
 
 // =====================================================================
@@ -555,13 +557,16 @@ const LandingPortal = ({ onMasukEpass }) => {
 // KOMPONEN ROOT (APP ENTRY)
 // =====================================================================
 export default function App() {
+    const [tiketToken] = useState(() => new URLSearchParams(window.location.search).get('tiket'));
     const [user, setUser] = useState(null);
-    const [isCheckingSession, setIsCheckingSession] = useState(true);
+    const [isCheckingSession, setIsCheckingSession] = useState(!tiketToken);
     const [showPortal, setShowPortal] = useState(true);
 
     const fetchedUserId = React.useRef(null);
 
     useEffect(() => {
+        if (tiketToken) return;
+
         const checkActiveSession = async () => {
             const { data: { session } } = await supabase.auth.getSession();
             if (session?.user) {
@@ -589,7 +594,7 @@ export default function App() {
         return () => {
             subscription.unsubscribe();
         };
-    }, []);
+    }, [tiketToken]);
 
     const fetchUserData = async (userId) => {
         fetchedUserId.current = userId;
@@ -614,6 +619,11 @@ export default function App() {
             setIsCheckingSession(false);
         }
     };
+
+    // Route publik khusus wali santri (1 token = 1 kartu QR, tanpa login)
+    if (tiketToken) {
+        return <ETiketPublik token={tiketToken} />;
+    }
 
     if (isCheckingSession) {
         return (

@@ -1,10 +1,10 @@
-import React, { useState, useEffect, useContext } from 'react';
+import React, { useState, useEffect, useContext, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
     Calendar, Bus, QrCode, Users, Search, CheckCircle2, Clock,
     ShieldCheck, ClipboardCheck, Home, AlertTriangle, Loader2,
     RefreshCw, FileSpreadsheet, Phone, MessageCircle, X, Download,
-    ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Eye
+    ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Eye, Share2, Copy, Link2
 } from 'lucide-react';
 import { supabase } from '../../services/supabaseClient';
 import { AuthContext } from '../../App';
@@ -185,8 +185,24 @@ const MonitoringLiburan = () => {
     const [tabAnggotaModal, setTabAnggotaModal] = useState('KELAS_SAYA'); // 'KELAS_SAYA' | 'SEMUA'
     const [searchAnggotaModal, setSearchAnggotaModal] = useState('');
 
-    // --- Preview QR ---
+    // --- Preview QR & Share State ---
     const [qrPreview, setQrPreview] = useState(null);
+    const [busyTiketId, setBusyTiketId] = useState(null);
+    const [noticeMsg, setNoticeMsg] = useState('');
+    const qrBlobCacheRef = useRef(new Map());
+    const noticeTimerRef = useRef(null);
+
+    const showNotice = (msg) => {
+        setNoticeMsg(msg);
+        if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = setTimeout(() => setNoticeMsg(''), 6000);
+    };
+
+    useEffect(() => {
+        return () => {
+            if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+        };
+    }, []);
 
     useEffect(() => {
         fetchPeriode();
@@ -198,6 +214,7 @@ const MonitoringLiburan = () => {
     useEffect(() => {
         setKonsulatDetail(null);
         setQrPreview(null);
+        qrBlobCacheRef.current.clear();
         if (selectedPeriodeId) {
             fetchDetailPeriode(selectedPeriodeId);
         } else {
@@ -313,9 +330,10 @@ const MonitoringLiburan = () => {
     };
 
     const periodeAktifObj = listPeriode.find(p => p.id === selectedPeriodeId);
+    const hasMissingToken = dataTiket.length > 0 && dataTiket.some(t => !t.token_akses);
 
     // --- ATURAN HAK AKSES ---
-    // Tiket QR, kode tiket & WA Wali: hanya ADMIN & WALIKELAS (kelas sendiri)
+    // Tiket QR, kode tiket, link unduh & WA Wali: hanya ADMIN & WALIKELAS (kelas sendiri)
     const canAccessTiketDanWa = (item) => {
         if (isAdmin) return true;
         if (isWalikelas) return Boolean(item && kelasBimbingan.includes(item.kelas));
@@ -331,15 +349,23 @@ const MonitoringLiburan = () => {
         return false;
     };
 
-    // --- Helper WhatsApp E-Tiket Lengkap & WA PJ Konsulat ---
-    const getWaTiketLink = (item) => {
-        if (!canAccessTiketDanWa(item)) return null;
-        if (!item?.wa_wali || item.wa_wali === '-') return null;
-        let cleaned = String(item.wa_wali).replace(/\D/g, '');
+    // --- Helper Link E-Tiket Pribadi, WhatsApp & Gambar Kartu QR PNG ---
+    const getPublicTicketUrl = (item) => {
+        if (!canAccessTiketDanWa(item) || !item?.token_akses) return null;
+        const baseUrl = window.location.origin + window.location.pathname.replace(/\/+$/, '');
+        return `${baseUrl}/?tiket=${encodeURIComponent(item.token_akses)}`;
+    };
+
+    const formatWaNumber = (rawPhone) => {
+        if (!rawPhone || rawPhone === '-') return null;
+        let cleaned = String(rawPhone).replace(/\D/g, '');
         if (!cleaned) return null;
         if (cleaned.startsWith('0')) cleaned = '62' + cleaned.slice(1);
         else if (!cleaned.startsWith('62')) cleaned = '62' + cleaned;
+        return cleaned;
+    };
 
+    const buildWaTiketText = (item) => {
         const namaPeriode = periodeAktifObj?.nama_periode || 'Perpulangan Liburan';
         const batasStr = periodeAktifObj?.batas_kembali
             ? new Date(periodeAktifObj.batas_kembali).toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' }) + ' WIB'
@@ -347,30 +373,181 @@ const MonitoringLiburan = () => {
         const jalur = item.nama_konsulat
             ? `Rombongan ${item.nama_konsulat}`
             : 'Penjemputan Orang Tua / Wali';
+        const ticketUrl = getPublicTicketUrl(item);
 
-        const pesan =
+        const bagianLink = ticketUrl
+            ? `\n\n*Unduh Kartu QR:*\n${ticketUrl}\n\nMohon klik tautan di atas untuk melihat & mengunduh kartu QR ananda, lalu tunjukkan kepada Panitia dan Pos Security saat penjemputan maupun kedatangan kembali ke pondok. Tautan ini bersifat pribadi, mohon tidak dibagikan ke pihak lain. Terima kasih.`
+            : `\n\nMohon tunjukkan kartu QR terlampir kepada Panitia dan Pos Security saat penjemputan maupun kedatangan kembali ke pondok. Terima kasih.`;
+
+        return (
             `Assalamu'alaikum Wr. Wb.\n` +
             `Berikut informasi E-Tiket *${namaPeriode}* untuk ananda:\n\n` +
             `• *Nama:* ${item.nama_santri}\n` +
             `• *Kelas:* ${item.kelas}\n` +
             `• *Kode Tiket:* ${item.kode_tiket}\n` +
             `• *Jalur Pulang:* ${jalur}\n` +
-            `• *Batas Kembali:* ${batasStr}\n\n` +
-            `Mohon tunjukkan kartu QR terlampir kepada Panitia dan Pos Security saat penjemputan maupun kedatangan kembali ke pondok. Terima kasih.`;
+            `• *Batas Kembali:* ${batasStr}` +
+            bagianLink
+        );
+    };
 
-        return `https://wa.me/${cleaned}?text=${encodeURIComponent(pesan)}`;
+    const getWaTiketLink = (item) => {
+        if (!canAccessTiketDanWa(item)) return null;
+        const cleaned = formatWaNumber(item?.wa_wali);
+        if (!cleaned) return null;
+        return `https://wa.me/${cleaned}?text=${encodeURIComponent(buildWaTiketText(item))}`;
     };
 
     const getWaPjLink = (konsulat) => {
         if (!konsulat?.pj_wa || !canContactPj(konsulat.id)) return null;
-        let cleaned = String(konsulat.pj_wa).replace(/\D/g, '');
+        const cleaned = formatWaNumber(konsulat.pj_wa);
         if (!cleaned) return null;
-        if (cleaned.startsWith('0')) cleaned = '62' + cleaned.slice(1);
-        else if (!cleaned.startsWith('62')) cleaned = '62' + cleaned;
 
         const labelKode = isAdmin && konsulat.kode_konsulat ? ` (${konsulat.kode_konsulat})` : '';
         const pesan = `Assalamu'alaikum Wr. Wb. Bapak/Ibu PJ *${konsulat.nama_rombongan}*${labelKode}, saya ingin berkoordinasi terkait rombongan santri.`;
         return `https://wa.me/${cleaned}?text=${encodeURIComponent(pesan)}`;
+    };
+
+    const getQrCacheKey = (item) => (
+        `${periodeAktifObj?.nama_periode || ''}|${item.kode_tiket}|${item.nama_santri}|${item.kelas}|${item.kota_asal}|${item.nama_konsulat || ''}`
+    );
+
+    const createPngFile = (pngBlob, item) => {
+        const safeName = String(item.nama_santri || 'Santri')
+            .replace(/[^\w\s-]/g, '')
+            .trim()
+            .replace(/\s+/g, '_');
+        return new File([pngBlob], `ETiket_${item.kelas}_${safeName}.png`, { type: 'image/png' });
+    };
+
+    const generateTiketPngBlob = async (item) => {
+        const cacheKey = getQrCacheKey(item);
+        if (qrBlobCacheRef.current.has(cacheKey)) {
+            return qrBlobCacheRef.current.get(cacheKey);
+        }
+
+        const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=400x400&margin=16&data=${encodeURIComponent(item.kode_tiket)}`;
+        const response = await fetch(qrUrl);
+        if (!response.ok) throw new Error('Gagal memuat gambar QR dari server.');
+        const blob = await response.blob();
+        const imgBitmap = await createImageBitmap(blob);
+
+        const canvas = document.createElement('canvas');
+        canvas.width = 500;
+        canvas.height = 640;
+        const ctx = canvas.getContext('2d');
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.fillStyle = '#ecfdf5';
+        ctx.fillRect(0, 0, canvas.width, 80);
+        ctx.fillStyle = '#047857';
+        ctx.font = 'bold 20px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('E-TIKET PERPULANGAN SANTRI', canvas.width / 2, 42);
+
+        ctx.fillStyle = '#065f46';
+        ctx.font = '14px sans-serif';
+        ctx.fillText(periodeAktifObj?.nama_periode || 'Pondok Pesantren Modern Al-Islam', canvas.width / 2, 66, 460);
+
+        ctx.drawImage(imgBitmap, 75, 105, 350, 350);
+        if (typeof imgBitmap.close === 'function') imgBitmap.close();
+
+        ctx.fillStyle = '#111827';
+        ctx.font = 'bold 26px monospace';
+        ctx.fillText(item.kode_tiket, canvas.width / 2, 500);
+
+        ctx.fillStyle = '#1f2937';
+        ctx.font = 'bold 22px sans-serif';
+        ctx.fillText(item.nama_santri, canvas.width / 2, 542, 460);
+
+        ctx.fillStyle = '#6b7280';
+        ctx.font = '16px sans-serif';
+        ctx.fillText(`Kelas ${item.kelas} • ${item.kota_asal}`, canvas.width / 2, 572, 460);
+
+        if (item.nama_konsulat) {
+            ctx.fillStyle = '#1d4ed8';
+            ctx.font = 'bold 14px sans-serif';
+            ctx.fillText(`Jalur: ${item.nama_konsulat}`, canvas.width / 2, 602, 460);
+        }
+
+        const pngBlob = await new Promise((resolve, reject) => {
+            canvas.toBlob((result) => {
+                if (result) resolve(result);
+                else reject(new Error('Gagal membuat file gambar PNG.'));
+            }, 'image/png');
+        });
+
+        qrBlobCacheRef.current.set(cacheKey, pngBlob);
+        return pngBlob;
+    };
+
+    useEffect(() => {
+        if (qrPreview && canAccessTiketDanWa(qrPreview)) {
+            generateTiketPngBlob(qrPreview).catch(() => { });
+        }
+    }, [qrPreview, selectedPeriodeId]);
+
+    // --- Salin Teks / Link ---
+    const handleCopyText = async (text, successLabel) => {
+        if (!text) return;
+        try {
+            await navigator.clipboard.writeText(String(text));
+            showNotice(successLabel);
+        } catch {
+            showNotice(`Gagal menyalin otomatis: ${text}`);
+        }
+    };
+
+    // --- Alternatif: Bagikan File Gambar QR + Teks via Share Sheet HP ---
+    const handleShareWaWithQr = async (item) => {
+        if (!canAccessTiketDanWa(item)) return;
+        const pesan = buildWaTiketText(item);
+
+        const cachedBlob = qrBlobCacheRef.current.get(getQrCacheKey(item));
+        if (cachedBlob && navigator.share && navigator.canShare) {
+            const cachedFile = createPngFile(cachedBlob, item);
+            if (navigator.canShare({ files: [cachedFile] })) {
+                navigator.share({
+                    files: [cachedFile],
+                    text: pesan,
+                    title: `E-Tiket ${item.nama_santri}`
+                }).catch((err) => {
+                    if (err?.name !== 'AbortError') {
+                        showNotice('Menu bagikan tidak bisa dibuka. Gunakan tombol "Kirim WA (Teks + Link QR)".');
+                    }
+                });
+                return;
+            }
+        }
+
+        setBusyTiketId(item.id);
+        try {
+            const pngBlob = await generateTiketPngBlob(item);
+            const file = createPngFile(pngBlob, item);
+
+            if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+                await navigator.share({
+                    files: [file],
+                    text: pesan,
+                    title: `E-Tiket ${item.nama_santri}`
+                });
+                return;
+            }
+
+            showNotice('Browser tidak mendukung lampir file otomatis. Gunakan tombol "Kirim WA (Teks + Link QR)" atau "Unduh PNG".');
+        } catch (err) {
+            if (err?.name === 'AbortError') return;
+            if (err?.name === 'NotAllowedError') {
+                showNotice('Kartu QR siap. Ketuk tombol Bagikan sekali lagi.');
+                return;
+            }
+            console.error('Gagal membagikan QR:', err);
+            showNotice('Gagal membuka menu bagikan otomatis. Gunakan tombol "Kirim WA (Teks + Link QR)".');
+        } finally {
+            setBusyTiketId(null);
+        }
     };
 
     // --- Modal Detail Anggota Konsulat ---
@@ -490,57 +667,19 @@ const MonitoringLiburan = () => {
     // --- Download Kartu QR PNG ---
     const handleDownloadQR = async () => {
         if (!qrPreview || !canAccessTiketDanWa(qrPreview)) return;
+        setBusyTiketId(qrPreview.id);
         try {
-            const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=400x400&margin=16&data=${encodeURIComponent(qrPreview.kode_tiket)}`;
-            const response = await fetch(qrUrl);
-            const blob = await response.blob();
-            const imgBitmap = await createImageBitmap(blob);
-
-            const canvas = document.createElement('canvas');
-            canvas.width = 500;
-            canvas.height = 640;
-            const ctx = canvas.getContext('2d');
-
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-            ctx.fillStyle = '#ecfdf5';
-            ctx.fillRect(0, 0, canvas.width, 80);
-            ctx.fillStyle = '#047857';
-            ctx.font = 'bold 20px sans-serif';
-            ctx.textAlign = 'center';
-            ctx.fillText('E-TIKET PERPULANGAN SANTRI', canvas.width / 2, 42);
-
-            ctx.fillStyle = '#065f46';
-            ctx.font = '14px sans-serif';
-            ctx.fillText(periodeAktifObj?.nama_periode || 'Pondok Pesantren Modern Al-Islam', canvas.width / 2, 66);
-
-            ctx.drawImage(imgBitmap, 75, 105, 350, 350);
-
-            ctx.fillStyle = '#111827';
-            ctx.font = 'bold 26px monospace';
-            ctx.fillText(qrPreview.kode_tiket, canvas.width / 2, 500);
-
-            ctx.fillStyle = '#1f2937';
-            ctx.font = 'bold 22px sans-serif';
-            ctx.fillText(qrPreview.nama_santri, canvas.width / 2, 542);
-
-            ctx.fillStyle = '#6b7280';
-            ctx.font = '16px sans-serif';
-            ctx.fillText(`Kelas ${qrPreview.kelas} • ${qrPreview.kota_asal}`, canvas.width / 2, 572);
-
-            if (qrPreview.nama_konsulat) {
-                ctx.fillStyle = '#1d4ed8';
-                ctx.font = 'bold 14px sans-serif';
-                ctx.fillText(`Jalur: ${qrPreview.nama_konsulat}`, canvas.width / 2, 602);
-            }
-
+            const pngBlob = await generateTiketPngBlob(qrPreview);
+            const url = URL.createObjectURL(pngBlob);
             const link = document.createElement('a');
-            link.download = `ETiket_${qrPreview.kelas}_${qrPreview.nama_santri.replace(/\s+/g, '_')}.png`;
-            link.href = canvas.toDataURL('image/png');
+            link.download = `ETiket_${qrPreview.kelas}_${String(qrPreview.nama_santri).replace(/[^\w\s-]/g, '').replace(/\s+/g, '_')}.png`;
+            link.href = url;
             link.click();
-        } catch (err) {
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch {
             alert('Gagal mengunduh gambar QR. Pastikan koneksi internet stabil.');
+        } finally {
+            setBusyTiketId(null);
         }
     };
 
@@ -615,7 +754,7 @@ const MonitoringLiburan = () => {
         if (sortedTiket.length === 0) return alert('Tidak ada data untuk diekspor.');
         const rows = sortedTiket.map((t, idx) => {
             const allowAccess = canAccessTiketDanWa(t);
-            const base = {
+            return {
                 'No': idx + 1,
                 ...(showShareColumn ? { 'Kode Tiket': allowAccess ? t.kode_tiket : '-' } : {}),
                 'Nama Santri': t.nama_santri,
@@ -630,7 +769,6 @@ const MonitoringLiburan = () => {
                 'Ketepatan Kembali': t.is_terlambat ? 'TERLAMBAT' : (t.waktu_scan_security_kembali ? 'TEPAT WAKTU' : '-'),
                 ...(showShareColumn ? { 'No. WA Wali': allowAccess ? t.wa_wali : '-' } : {})
             };
-            return base;
         });
 
         const ws = XLSX.utils.json_to_sheet(rows);
@@ -735,6 +873,16 @@ const MonitoringLiburan = () => {
                     </button>
                 </div>
             </div>
+
+            {/* Peringatan jika kolom token_akses belum dibuat di Supabase */}
+            {showShareColumn && hasMissingToken && (
+                <div className="mb-4 p-3.5 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-800 flex items-start gap-2.5">
+                    <AlertTriangle size={16} className="shrink-0 mt-0.5 text-amber-600" />
+                    <span>
+                        Kolom <strong>token_akses</strong> belum terdeteksi di tabel <code>perpulangan_liburan</code>. Jalankan SQL migrasi terlebih dahulu agar pesan WhatsApp otomatis menyertakan link unduh kartu QR.
+                    </span>
+                </div>
+            )}
 
             {!isLoadingPeriode && listPeriode.length === 0 ? (
                 <div className="bg-white border border-gray-200 rounded-2xl p-12 text-center shadow-sm">
@@ -972,7 +1120,7 @@ const MonitoringLiburan = () => {
                                                                             target="_blank"
                                                                             rel="noopener noreferrer"
                                                                             className="px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-sm"
-                                                                            title={`Kirim info E-Tiket ke WA Wali (${item.nama_wali})`}
+                                                                            title={`Kirim pesan lengkap & link unduh QR ke WA Wali (${item.nama_wali})`}
                                                                         >
                                                                             <MessageCircle size={14} /> Kirim WA
                                                                         </a>
@@ -1304,7 +1452,7 @@ const MonitoringLiburan = () => {
                                                                 target="_blank"
                                                                 rel="noopener noreferrer"
                                                                 className="px-2.5 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
-                                                                title={`Kirim E-Tiket ke WA Wali (${item.nama_wali})`}
+                                                                title={`Kirim pesan lengkap & link QR ke WA Wali (${item.nama_wali})`}
                                                             >
                                                                 <MessageCircle size={13} /> WA Wali
                                                             </a>
@@ -1336,11 +1484,11 @@ const MonitoringLiburan = () => {
                 document.body
             )}
 
-            {/* Modal Preview, Unduh Kartu QR & Kirim ke WA Wali (Hanya Admin & Walikelas Kelas Sendiri) */}
+            {/* Modal Preview, Kirim WA (Teks + Link Unduh QR), Salin Link, & Unduh PNG */}
             {qrPreview && canAccessTiketDanWa(qrPreview) && createPortal(
                 <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-gray-900/70 backdrop-blur-sm animate-fade-in" onClick={() => setQrPreview(null)}>
-                    <div className="bg-white rounded-3xl shadow-2xl w-full max-w-sm overflow-hidden text-center animate-slide-up" onClick={(e) => e.stopPropagation()}>
-                        <div className="px-6 py-4 border-b bg-emerald-50 border-emerald-100 flex items-center justify-between">
+                    <div className="bg-white rounded-3xl shadow-2xl w-full max-w-sm overflow-hidden text-center animate-slide-up max-h-[92vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+                        <div className="px-6 py-4 border-b bg-emerald-50 border-emerald-100 flex items-center justify-between sticky top-0 z-10">
                             <span className="text-xs font-black uppercase tracking-wider text-emerald-700">E-Tiket Perpulangan Santri</span>
                             <button onClick={() => setQrPreview(null)} className="text-gray-400 hover:text-gray-700"><X size={20} /></button>
                         </div>
@@ -1349,7 +1497,7 @@ const MonitoringLiburan = () => {
                                 <img
                                     src={`https://api.qrserver.com/v1/create-qr-code/?size=250x250&margin=10&data=${encodeURIComponent(qrPreview.kode_tiket)}`}
                                     alt={qrPreview.kode_tiket}
-                                    className="w-52 h-52 mx-auto"
+                                    className="w-48 h-48 mx-auto"
                                 />
                             </div>
                             <div className="font-mono font-black text-xl text-gray-900 tracking-wider">{qrPreview.kode_tiket}</div>
@@ -1361,13 +1509,20 @@ const MonitoringLiburan = () => {
                                 </div>
                             )}
 
-                            <div className="mt-6 space-y-2.5">
-                                <button
-                                    onClick={handleDownloadQR}
-                                    className="w-full py-3 bg-gray-900 hover:bg-gray-800 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-colors"
-                                >
-                                    <Download size={16} /> Unduh Kartu QR (PNG)
-                                </button>
+                            {qrPreview.wa_wali && qrPreview.wa_wali !== '-' && (
+                                <div className="mt-4 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                                    <span className="text-gray-500">WA Wali: <strong className="text-gray-800 font-mono">{qrPreview.wa_wali}</strong></span>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleCopyText(qrPreview.wa_wali, `Nomor WA wali (${qrPreview.wa_wali}) disalin.`)}
+                                        className="px-2 py-1 bg-white border border-gray-200 hover:bg-emerald-50 text-emerald-700 rounded-lg font-bold inline-flex items-center gap-1"
+                                    >
+                                        <Copy size={12} /> Salin
+                                    </button>
+                                </div>
+                            )}
+
+                            <div className="mt-5 space-y-2.5">
                                 {getWaTiketLink(qrPreview) && (
                                     <a
                                         href={getWaTiketLink(qrPreview)}
@@ -1375,12 +1530,52 @@ const MonitoringLiburan = () => {
                                         rel="noopener noreferrer"
                                         className="w-full py-3 bg-green-600 hover:bg-green-700 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-colors"
                                     >
-                                        <MessageCircle size={16} /> Kirim ke WA Wali ({qrPreview.wa_wali})
+                                        <MessageCircle size={17} /> Kirim WA (Teks + Link QR)
                                     </a>
                                 )}
+
+                                {getPublicTicketUrl(qrPreview) && (
+                                    <button
+                                        type="button"
+                                        onClick={() => handleCopyText(getPublicTicketUrl(qrPreview), 'Link E-Tiket pribadi disalin ke clipboard.')}
+                                        className="w-full py-2.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+                                    >
+                                        <Link2 size={15} /> Salin Link Unduh E-Tiket
+                                    </button>
+                                )}
+
+                                <button
+                                    type="button"
+                                    onClick={() => handleShareWaWithQr(qrPreview)}
+                                    disabled={busyTiketId === qrPreview.id}
+                                    className="w-full py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                                >
+                                    {busyTiketId === qrPreview.id ? <Loader2 size={15} className="animate-spin" /> : <Share2 size={15} />}
+                                    Bagikan File Gambar QR + Teks
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={handleDownloadQR}
+                                    disabled={busyTiketId === qrPreview.id}
+                                    className="w-full py-2.5 bg-gray-900 hover:bg-gray-800 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition-colors disabled:opacity-60"
+                                >
+                                    <Download size={15} /> Unduh Kartu QR (PNG)
+                                </button>
                             </div>
                         </div>
                     </div>
+                </div>,
+                document.body
+            )}
+
+            {/* Notifikasi Toast Ringan */}
+            {noticeMsg && createPortal(
+                <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[100000] max-w-sm w-[92vw] px-4 py-3 bg-gray-900 text-white text-xs font-semibold rounded-2xl shadow-xl border border-gray-700 flex items-center justify-between gap-3">
+                    <span>{noticeMsg}</span>
+                    <button onClick={() => setNoticeMsg('')} className="text-gray-400 hover:text-white shrink-0">
+                        <X size={14} />
+                    </button>
                 </div>,
                 document.body
             )}
