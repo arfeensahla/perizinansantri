@@ -119,8 +119,9 @@ const ManajemenLiburan = () => {
     const [selectedPeriodeId, setSelectedPeriodeId] = useState('');
     const [isLoadingPeriode, setIsLoadingPeriode] = useState(true);
 
-    // Tab tampilan statistik: 'GLOBAL' | 'PER_KELAS'
+    // Tab tampilan statistik: 'GLOBAL' | 'PER_KELAS', sub-tab: 'PERPULANGAN' | 'KEDATANGAN'
     const [statViewMode, setStatViewMode] = useState('GLOBAL');
+    const [statKelasPhase, setStatKelasPhase] = useState('PERPULANGAN');
 
     const [tabAktif, setTabAktif] = useState('MONITORING');
     const [dataTiket, setDataTiket] = useState([]);
@@ -889,23 +890,44 @@ const ManajemenLiburan = () => {
                         </div>
                     </div>
 
-                    {/* Tab Setting Tampilan Statistik (Global vs Per Kelas) */}
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
-                        <div className="inline-flex bg-gray-100 p-1 rounded-xl w-fit border border-gray-200/70">
-                            <button
-                                type="button"
-                                onClick={() => setStatViewMode('GLOBAL')}
-                                className={`px-3.5 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all ${statViewMode === 'GLOBAL' ? 'bg-white text-emerald-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
-                            >
-                                <BarChart3 size={14} /> Ringkasan Global
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setStatViewMode('PER_KELAS')}
-                                className={`px-3.5 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all ${statViewMode === 'PER_KELAS' ? 'bg-white text-emerald-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
-                            >
-                                <LayoutGrid size={14} /> Per Kelas ({statsPerKelas.length})
-                            </button>
+                    {/* Tab Setting Tampilan Statistik (Global vs Per Kelas + Sub-Tab Perpulangan/Kedatangan) */}
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 mb-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                            <div className="inline-flex bg-gray-100 p-1 rounded-xl w-fit border border-gray-200/70">
+                                <button
+                                    type="button"
+                                    onClick={() => setStatViewMode('GLOBAL')}
+                                    className={`px-3.5 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all ${statViewMode === 'GLOBAL' ? 'bg-white text-emerald-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                                >
+                                    <BarChart3 size={14} /> Ringkasan Global
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setStatViewMode('PER_KELAS')}
+                                    className={`px-3.5 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all ${statViewMode === 'PER_KELAS' ? 'bg-white text-emerald-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                                >
+                                    <LayoutGrid size={14} /> Per Kelas ({statsPerKelas.length})
+                                </button>
+                            </div>
+
+                            {statViewMode === 'PER_KELAS' && (
+                                <div className="inline-flex bg-blue-50/70 p-1 rounded-xl w-fit border border-blue-200/70">
+                                    <button
+                                        type="button"
+                                        onClick={() => setStatKelasPhase('PERPULANGAN')}
+                                        className={`px-3 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all ${statKelasPhase === 'PERPULANGAN' ? 'bg-white text-blue-700 shadow-sm' : 'text-blue-700/70 hover:text-blue-800'}`}
+                                    >
+                                        <ShieldCheck size={13} /> Perpulangan
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setStatKelasPhase('KEDATANGAN')}
+                                        className={`px-3 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all ${statKelasPhase === 'KEDATANGAN' ? 'bg-white text-emerald-700 shadow-sm' : 'text-blue-700/70 hover:text-blue-800'}`}
+                                    >
+                                        <Home size={13} /> Kedatangan
+                                    </button>
+                                </div>
+                            )}
                         </div>
                         {statViewMode === 'PER_KELAS' && (
                             <span className="text-[11px] text-gray-500 font-medium">
@@ -934,7 +956,7 @@ const ManajemenLiburan = () => {
                         </div>
                     )}
 
-                    {/* AREA STATISTIK: KARTU PER KELAS */}
+                    {/* AREA STATISTIK: KARTU PER KELAS (DIPISAH PERPULANGAN & KEDATANGAN) */}
                     {statViewMode === 'PER_KELAS' && (
                         <div className="mb-6">
                             {statsPerKelas.length === 0 ? (
@@ -954,43 +976,57 @@ const ManajemenLiburan = () => {
                                                 }}
                                                 className={`bg-white p-4 rounded-2xl border shadow-sm cursor-pointer transition-all hover:shadow-md ${isSelectedKelas ? 'border-emerald-500 ring-2 ring-emerald-500/20' : 'border-gray-200 hover:border-emerald-300'}`}
                                             >
-                                                <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-gray-100">
+                                                <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-gray-100">
                                                     <div className="font-black text-gray-800 text-sm">Kelas {k.kelas}</div>
                                                     <span className="px-2 py-0.5 bg-gray-100 text-gray-700 rounded-full text-[11px] font-black">
                                                         {k.total} Santri
                                                     </span>
                                                 </div>
-                                                <div className="grid grid-cols-5 gap-1.5 text-center">
-                                                    <div className="bg-gray-50 rounded-xl p-1.5 border border-gray-100" title="Belum Pulang">
-                                                        <div className="text-[9px] font-bold text-gray-400 uppercase truncate">Belum</div>
-                                                        <div className="text-sm font-black text-gray-700 mt-0.5">{k.belumPulang}</div>
-                                                    </div>
-                                                    <div className="bg-amber-50/80 rounded-xl p-1.5 border border-amber-100" title="Siap Pulang">
-                                                        <div className="text-[9px] font-bold text-amber-700 uppercase truncate">Siap</div>
-                                                        <div className="text-sm font-black text-amber-800 mt-0.5">{k.siapPulang}</div>
-                                                    </div>
-                                                    <div className="bg-blue-50/80 rounded-xl p-1.5 border border-blue-100" title="Sudah Pulang (termasuk Pulang Awal)">
-                                                        <div className="text-[9px] font-bold text-blue-700 uppercase truncate">Pulang</div>
-                                                        <div className="text-sm font-black text-blue-800 mt-0.5">{k.sudahPulang}</div>
-                                                    </div>
-                                                    <div className="bg-purple-50/80 rounded-xl p-1.5 border border-purple-100" title="Tiba di Gerbang">
-                                                        <div className="text-[9px] font-bold text-purple-700 uppercase truncate">Tiba</div>
-                                                        <div className="text-sm font-black text-purple-800 mt-0.5">{k.tibaGerbang}</div>
-                                                    </div>
-                                                    <div className="bg-emerald-50/80 rounded-xl p-1.5 border border-emerald-100" title="Sudah Kembali">
-                                                        <div className="text-[9px] font-bold text-emerald-700 uppercase truncate">Kembali</div>
-                                                        <div className="text-sm font-black text-emerald-800 mt-0.5">{k.sudahKembali}</div>
-                                                    </div>
-                                                </div>
-                                                {(k.pulangAwal > 0 || k.terlambat > 0) && (
-                                                    <div className="mt-2 pt-2 border-t border-gray-100 flex flex-wrap items-center justify-between gap-1 text-[10px] font-bold">
-                                                        {k.pulangAwal > 0 ? (
-                                                            <span className="text-indigo-700">Pulang Awal: {k.pulangAwal}</span>
-                                                        ) : <span />}
-                                                        {k.terlambat > 0 && (
-                                                            <span className="text-red-600 flex items-center gap-0.5"><AlertTriangle size={10} /> Terlambat: {k.terlambat}</span>
+
+                                                {statKelasPhase === 'PERPULANGAN' ? (
+                                                    <>
+                                                        <div className="grid grid-cols-3 gap-2 text-center">
+                                                            <div className="bg-gray-50 rounded-xl p-2 border border-gray-100">
+                                                                <div className="text-[10px] font-bold text-gray-400 uppercase">Belum</div>
+                                                                <div className="text-lg font-black text-gray-700 mt-0.5">{k.belumPulang}</div>
+                                                            </div>
+                                                            <div className="bg-amber-50/80 rounded-xl p-2 border border-amber-100">
+                                                                <div className="text-[10px] font-bold text-amber-700 uppercase">Siap</div>
+                                                                <div className="text-lg font-black text-amber-800 mt-0.5">{k.siapPulang}</div>
+                                                            </div>
+                                                            <div className="bg-blue-50/80 rounded-xl p-2 border border-blue-100">
+                                                                <div className="text-[10px] font-bold text-blue-700 uppercase">Pulang</div>
+                                                                <div className="text-lg font-black text-blue-800 mt-0.5">{k.sudahPulang}</div>
+                                                            </div>
+                                                        </div>
+                                                        {k.pulangAwal > 0 && (
+                                                            <div className="mt-2.5 pt-2 border-t border-gray-100 text-[10px] font-bold text-indigo-700">
+                                                                Termasuk {k.pulangAwal} Pulang Awal
+                                                            </div>
                                                         )}
-                                                    </div>
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <div className="grid grid-cols-3 gap-2 text-center">
+                                                            <div className="bg-blue-50/70 rounded-xl p-2 border border-blue-100">
+                                                                <div className="text-[10px] font-bold text-blue-700 uppercase">Di Luar</div>
+                                                                <div className="text-lg font-black text-blue-800 mt-0.5">{k.sudahPulang}</div>
+                                                            </div>
+                                                            <div className="bg-purple-50/80 rounded-xl p-2 border border-purple-100">
+                                                                <div className="text-[10px] font-bold text-purple-700 uppercase">Gerbang</div>
+                                                                <div className="text-lg font-black text-purple-800 mt-0.5">{k.tibaGerbang}</div>
+                                                            </div>
+                                                            <div className="bg-emerald-50/80 rounded-xl p-2 border border-emerald-100">
+                                                                <div className="text-[10px] font-bold text-emerald-700 uppercase">Kembali</div>
+                                                                <div className="text-lg font-black text-emerald-800 mt-0.5">{k.sudahKembali}</div>
+                                                            </div>
+                                                        </div>
+                                                        {k.terlambat > 0 && (
+                                                            <div className="mt-2.5 pt-2 border-t border-gray-100 text-[10px] font-bold text-red-600 flex items-center gap-1">
+                                                                <AlertTriangle size={11} /> {k.terlambat} Santri Terlambat
+                                                            </div>
+                                                        )}
+                                                    </>
                                                 )}
                                             </div>
                                         );
