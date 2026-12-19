@@ -4,7 +4,8 @@ import {
     Calendar, Bus, QrCode, Users, Search, CheckCircle2, Clock,
     ShieldCheck, ClipboardCheck, Home, AlertTriangle, Loader2,
     RefreshCw, FileSpreadsheet, Phone, MessageCircle, X, Download,
-    ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Eye, Copy, Link2
+    ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Eye, Copy, Link2,
+    LayoutGrid, BarChart3
 } from 'lucide-react';
 import { supabase } from '../../services/supabaseClient';
 import { AuthContext } from '../../App';
@@ -118,13 +119,15 @@ const MonitoringLiburan = () => {
     const [selectedPeriodeId, setSelectedPeriodeId] = useState('');
     const [isLoadingPeriode, setIsLoadingPeriode] = useState(true);
 
+    // Tab tampilan statistik: 'GLOBAL' | 'PER_KELAS'
+    const [statViewMode, setStatViewMode] = useState('GLOBAL');
+
     const [tabAktif, setTabAktif] = useState('SANTRI');
     const [dataTiket, setDataTiket] = useState([]);
     const [dataKonsulat, setDataKonsulat] = useState([]);
     const [isLoadingData, setIsLoadingData] = useState(false);
 
     const [kelasBimbingan, setKelasBimbingan] = useState([]);
-    const [hanyaKelasSaya, setHanyaKelasSaya] = useState(true);
 
     const [searchQuery, setSearchQuery] = useState('');
     const [filterKelas, setFilterKelas] = useState('SEMUA');
@@ -136,7 +139,6 @@ const MonitoringLiburan = () => {
     const [sortConfig, setSortConfig] = useState({ key: 'nama_santri', direction: 'asc' });
 
     const [konsulatDetail, setKonsulatDetail] = useState(null);
-    const [tabAnggotaModal, setTabAnggotaModal] = useState('KELAS_SAYA');
     const [searchAnggotaModal, setSearchAnggotaModal] = useState('');
 
     const [qrPreview, setQrPreview] = useState(null);
@@ -164,7 +166,7 @@ const MonitoringLiburan = () => {
         else { setDataTiket([]); setDataKonsulat([]); }
     }, [selectedPeriodeId]);
 
-    useEffect(() => { setCurrentPage(1); }, [searchQuery, filterKelas, filterStatus, filterJalur, selectedPeriodeId, hanyaKelasSaya]);
+    useEffect(() => { setCurrentPage(1); }, [searchQuery, filterKelas, filterStatus, filterJalur, selectedPeriodeId]);
 
     const fetchKelasWalikelas = async (userId) => {
         try {
@@ -421,10 +423,9 @@ const MonitoringLiburan = () => {
         }
     };
 
-    const bukaModalAnggotaKonsulat = (konsulat, anggotaKelasSayaCount) => {
+    const bukaModalAnggotaKonsulat = (konsulat) => {
         setKonsulatDetail(konsulat);
         setSearchAnggotaModal('');
-        setTabAnggotaModal(isWalikelas && kelasBimbingan.length > 0 && anggotaKelasSayaCount > 0 ? 'KELAS_SAYA' : 'SEMUA');
     };
 
     const handleExportExcelAnggotaKonsulat = (konsulat, listAnggota, cakupanLabel) => {
@@ -479,7 +480,8 @@ const MonitoringLiburan = () => {
         return sortConfig.direction === 'asc' ? <ChevronUp size={16} className="text-emerald-600" /> : <ChevronDown size={16} className="text-emerald-600" />;
     };
 
-    const isScopedKelasSaya = isWalikelas && hanyaKelasSaya && kelasBimbingan.length > 0;
+    // Walikelas selalu terkunci pada kelas bimbingannya saja
+    const isScopedKelasSaya = isWalikelas;
     const scopedTiket = isScopedKelasSaya ? dataTiket.filter(t => kelasBimbingan.includes(t.kelas)) : dataTiket;
     const scopedKonsulat = isScopedKelasSaya
         ? dataKonsulat.filter(k => dataTiket.some(t => t.konsulat_id === k.id && kelasBimbingan.includes(t.kelas)))
@@ -497,6 +499,21 @@ const MonitoringLiburan = () => {
     };
 
     const daftarKelasUnik = [...new Set(scopedTiket.map(t => t.kelas))].filter(k => k !== '-').sort(compareKelas);
+
+    const statsPerKelas = daftarKelasUnik.map(kelas => {
+        const items = scopedTiket.filter(t => t.kelas === kelas);
+        return {
+            kelas,
+            total: items.length,
+            belumPulang: items.filter(t => t.status === 'BELUM_PULANG').length,
+            siapPulang: items.filter(t => t.status === 'SIAP_PULANG').length,
+            sudahPulang: items.filter(t => ['SUDAH_PULANG', 'PULANG_AWAL'].includes(t.status)).length,
+            pulangAwal: items.filter(t => t.status === 'PULANG_AWAL').length,
+            tibaGerbang: items.filter(t => t.status === 'TIBA_DI_GERBANG').length,
+            sudahKembali: items.filter(t => t.status === 'SUDAH_KEMBALI').length,
+            terlambat: items.filter(t => t.is_terlambat).length
+        };
+    });
 
     const filteredTiket = scopedTiket.filter(t => {
         const q = searchQuery.toLowerCase();
@@ -570,9 +587,8 @@ const MonitoringLiburan = () => {
     const semuaAnggotaModal = activeKonsulatDetail
         ? dataTiket.filter(t => t.konsulat_id === activeKonsulatDetail.id).sort((a, b) => compareKelas(a.kelas, b.kelas) || a.nama_santri.localeCompare(b.nama_santri, 'id'))
         : [];
-    const anggotaKelasSayaModal = isWalikelas && kelasBimbingan.length > 0 ? semuaAnggotaModal.filter(a => kelasBimbingan.includes(a.kelas)) : [];
-    const isModalModeKelasSaya = isWalikelas && kelasBimbingan.length > 0 && tabAnggotaModal === 'KELAS_SAYA';
-    const activeAnggotaBase = isModalModeKelasSaya ? anggotaKelasSayaModal : semuaAnggotaModal;
+    const anggotaKelasSayaModal = isWalikelas ? semuaAnggotaModal.filter(a => kelasBimbingan.includes(a.kelas)) : [];
+    const activeAnggotaBase = isWalikelas ? anggotaKelasSayaModal : semuaAnggotaModal;
     const filteredAnggotaModal = activeAnggotaBase.filter(item => {
         const q = searchAnggotaModal.trim().toLowerCase();
         if (!q) return true;
@@ -600,6 +616,8 @@ const MonitoringLiburan = () => {
     const previewPublicUrl = qrPreview?.item
         ? (isPreviewKonsulat ? getPublicKonsulatUrl(qrPreview.item) : getPublicTicketUrl(qrPreview.item))
         : null;
+
+    const showPerKelasSwitcher = !isWalikelas || statsPerKelas.length > 1;
 
     return (
         <div className="animate-fade-in-down p-2 md:p-6 pb-24 max-w-7xl mx-auto">
@@ -659,7 +677,7 @@ const MonitoringLiburan = () => {
             ) : periodeAktifObj && (
                 <>
                     {/* Banner Info Periode */}
-                    <div className="bg-white border border-gray-200 rounded-2xl p-4 md:p-5 mb-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div className="bg-white border border-gray-200 rounded-2xl p-4 md:p-5 mb-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
                         <div className="space-y-1">
                             <div className="flex items-center gap-2">
                                 <span className="text-base font-black text-gray-800">{periodeAktifObj.nama_periode}</span>
@@ -673,34 +691,124 @@ const MonitoringLiburan = () => {
                             </div>
                         </div>
                         {isWalikelas && kelasBimbingan.length > 0 && (
-                            <div className="flex bg-gray-100 p-1 rounded-xl self-start md:self-auto">
-                                <button onClick={() => { setHanyaKelasSaya(true); setFilterKelas('SEMUA'); }} className={`px-3.5 py-2 text-xs font-bold rounded-lg transition-all ${hanyaKelasSaya ? 'bg-white text-emerald-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>
-                                    Kelas Saya ({kelasBimbingan.join(', ')})
-                                </button>
-                                <button onClick={() => { setHanyaKelasSaya(false); setFilterKelas('SEMUA'); }} className={`px-3.5 py-2 text-xs font-bold rounded-lg transition-all ${!hanyaKelasSaya ? 'bg-white text-emerald-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>
-                                    Semua Kelas
-                                </button>
+                            <div className="px-3.5 py-2 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold self-start md:self-auto">
+                                Kelas Bimbingan: {kelasBimbingan.join(', ')}
                             </div>
                         )}
                     </div>
 
-                    {/* Kartu Statistik */}
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
-                        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm"><div className="text-[11px] font-bold text-gray-400 uppercase">Total Santri</div><div className="text-2xl font-black text-gray-800 mt-1">{stats.total}</div></div>
-                        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm"><div className="text-[11px] font-bold text-gray-400 uppercase flex items-center gap-1"><Clock size={12} /> Belum Pulang</div><div className="text-2xl font-black text-gray-600 mt-1">{stats.belumPulang}</div></div>
-                        <div className="bg-amber-50/70 p-4 rounded-2xl border border-amber-200 shadow-sm"><div className="text-[11px] font-bold text-amber-700 uppercase flex items-center gap-1"><ClipboardCheck size={12} /> Siap Pulang</div><div className="text-2xl font-black text-amber-800 mt-1">{stats.siapPulang}</div></div>
-                        <div className="bg-blue-50/70 p-4 rounded-2xl border border-blue-200 shadow-sm">
-                            <div className="text-[11px] font-bold text-blue-700 uppercase flex items-center gap-1"><ShieldCheck size={12} /> Sudah Pulang</div>
-                            <div className="text-2xl font-black text-blue-800 mt-1">{stats.sudahPulang}</div>
-                            {stats.pulangAwal > 0 && <div className="text-[10px] font-bold text-indigo-700 mt-0.5">Termasuk {stats.pulangAwal} Pulang Awal</div>}
+                    {/* Tab Setting Tampilan Statistik (Global vs Per Kelas) */}
+                    {showPerKelasSwitcher && (
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                            <div className="inline-flex bg-gray-100 p-1 rounded-xl w-fit border border-gray-200/70">
+                                <button
+                                    type="button"
+                                    onClick={() => setStatViewMode('GLOBAL')}
+                                    className={`px-3.5 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all ${statViewMode === 'GLOBAL' ? 'bg-white text-emerald-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                                >
+                                    <BarChart3 size={14} /> Ringkasan Global
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setStatViewMode('PER_KELAS')}
+                                    className={`px-3.5 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all ${statViewMode === 'PER_KELAS' ? 'bg-white text-emerald-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                                >
+                                    <LayoutGrid size={14} /> Per Kelas ({statsPerKelas.length})
+                                </button>
+                            </div>
+                            {statViewMode === 'PER_KELAS' && (
+                                <span className="text-[11px] text-gray-500 font-medium">
+                                    Klik salah satu kartu kelas untuk memfilter tabel di bawahnya.
+                                </span>
+                            )}
                         </div>
-                        <div className="bg-purple-50/70 p-4 rounded-2xl border border-purple-200 shadow-sm"><div className="text-[11px] font-bold text-purple-700 uppercase flex items-center gap-1"><Home size={12} /> Tiba Gerbang</div><div className="text-2xl font-black text-purple-800 mt-1">{stats.tibaGerbang}</div></div>
-                        <div className="bg-emerald-50/70 p-4 rounded-2xl border border-emerald-200 shadow-sm">
-                            <div className="text-[11px] font-bold text-emerald-700 uppercase flex items-center gap-1"><CheckCircle2 size={12} /> Sudah Kembali</div>
-                            <div className="text-2xl font-black text-emerald-800 mt-1">{stats.sudahKembali}</div>
-                            {stats.terlambat > 0 && <div className="text-[10px] font-bold text-red-600 mt-0.5 flex items-center gap-1"><AlertTriangle size={10} /> {stats.terlambat} Terlambat</div>}
+                    )}
+
+                    {/* AREA STATISTIK: RINGKASAN GLOBAL */}
+                    {(!showPerKelasSwitcher || statViewMode === 'GLOBAL') && (
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
+                            <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm"><div className="text-[11px] font-bold text-gray-400 uppercase">Total Santri</div><div className="text-2xl font-black text-gray-800 mt-1">{stats.total}</div></div>
+                            <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm"><div className="text-[11px] font-bold text-gray-400 uppercase flex items-center gap-1"><Clock size={12} /> Belum Pulang</div><div className="text-2xl font-black text-gray-600 mt-1">{stats.belumPulang}</div></div>
+                            <div className="bg-amber-50/70 p-4 rounded-2xl border border-amber-200 shadow-sm"><div className="text-[11px] font-bold text-amber-700 uppercase flex items-center gap-1"><ClipboardCheck size={12} /> Siap Pulang</div><div className="text-2xl font-black text-amber-800 mt-1">{stats.siapPulang}</div></div>
+                            <div className="bg-blue-50/70 p-4 rounded-2xl border border-blue-200 shadow-sm">
+                                <div className="text-[11px] font-bold text-blue-700 uppercase flex items-center gap-1"><ShieldCheck size={12} /> Sudah Pulang</div>
+                                <div className="text-2xl font-black text-blue-800 mt-1">{stats.sudahPulang}</div>
+                                {stats.pulangAwal > 0 && <div className="text-[10px] font-bold text-indigo-700 mt-0.5">Termasuk {stats.pulangAwal} Pulang Awal</div>}
+                            </div>
+                            <div className="bg-purple-50/70 p-4 rounded-2xl border border-purple-200 shadow-sm"><div className="text-[11px] font-bold text-purple-700 uppercase flex items-center gap-1"><Home size={12} /> Tiba Gerbang</div><div className="text-2xl font-black text-purple-800 mt-1">{stats.tibaGerbang}</div></div>
+                            <div className="bg-emerald-50/70 p-4 rounded-2xl border border-emerald-200 shadow-sm">
+                                <div className="text-[11px] font-bold text-emerald-700 uppercase flex items-center gap-1"><CheckCircle2 size={12} /> Sudah Kembali</div>
+                                <div className="text-2xl font-black text-emerald-800 mt-1">{stats.sudahKembali}</div>
+                                {stats.terlambat > 0 && <div className="text-[10px] font-bold text-red-600 mt-0.5 flex items-center gap-1"><AlertTriangle size={10} /> {stats.terlambat} Terlambat</div>}
+                            </div>
                         </div>
-                    </div>
+                    )}
+
+                    {/* AREA STATISTIK: KARTU PER KELAS */}
+                    {showPerKelasSwitcher && statViewMode === 'PER_KELAS' && (
+                        <div className="mb-6">
+                            {statsPerKelas.length === 0 ? (
+                                <div className="bg-white border border-gray-200 rounded-2xl p-6 text-center text-sm text-gray-500">
+                                    Belum ada data santri untuk ditampilkan per kelas.
+                                </div>
+                            ) : (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                                    {statsPerKelas.map((k) => {
+                                        const isSelectedKelas = filterKelas === k.kelas && tabAktif === 'SANTRI';
+                                        return (
+                                            <div
+                                                key={k.kelas}
+                                                onClick={() => {
+                                                    setTabAktif('SANTRI');
+                                                    setFilterKelas(prev => (prev === k.kelas ? 'SEMUA' : k.kelas));
+                                                }}
+                                                className={`bg-white p-4 rounded-2xl border shadow-sm cursor-pointer transition-all hover:shadow-md ${isSelectedKelas ? 'border-emerald-500 ring-2 ring-emerald-500/20' : 'border-gray-200 hover:border-emerald-300'}`}
+                                            >
+                                                <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-gray-100">
+                                                    <div className="font-black text-gray-800 text-sm">Kelas {k.kelas}</div>
+                                                    <span className="px-2 py-0.5 bg-gray-100 text-gray-700 rounded-full text-[11px] font-black">
+                                                        {k.total} Santri
+                                                    </span>
+                                                </div>
+                                                <div className="grid grid-cols-5 gap-1.5 text-center">
+                                                    <div className="bg-gray-50 rounded-xl p-1.5 border border-gray-100" title="Belum Pulang">
+                                                        <div className="text-[9px] font-bold text-gray-400 uppercase truncate">Belum</div>
+                                                        <div className="text-sm font-black text-gray-700 mt-0.5">{k.belumPulang}</div>
+                                                    </div>
+                                                    <div className="bg-amber-50/80 rounded-xl p-1.5 border border-amber-100" title="Siap Pulang">
+                                                        <div className="text-[9px] font-bold text-amber-700 uppercase truncate">Siap</div>
+                                                        <div className="text-sm font-black text-amber-800 mt-0.5">{k.siapPulang}</div>
+                                                    </div>
+                                                    <div className="bg-blue-50/80 rounded-xl p-1.5 border border-blue-100" title="Sudah Pulang (termasuk Pulang Awal)">
+                                                        <div className="text-[9px] font-bold text-blue-700 uppercase truncate">Pulang</div>
+                                                        <div className="text-sm font-black text-blue-800 mt-0.5">{k.sudahPulang}</div>
+                                                    </div>
+                                                    <div className="bg-purple-50/80 rounded-xl p-1.5 border border-purple-100" title="Tiba di Gerbang">
+                                                        <div className="text-[9px] font-bold text-purple-700 uppercase truncate">Tiba</div>
+                                                        <div className="text-sm font-black text-purple-800 mt-0.5">{k.tibaGerbang}</div>
+                                                    </div>
+                                                    <div className="bg-emerald-50/80 rounded-xl p-1.5 border border-emerald-100" title="Sudah Kembali">
+                                                        <div className="text-[9px] font-bold text-emerald-700 uppercase truncate">Kembali</div>
+                                                        <div className="text-sm font-black text-emerald-800 mt-0.5">{k.sudahKembali}</div>
+                                                    </div>
+                                                </div>
+                                                {(k.pulangAwal > 0 || k.terlambat > 0) && (
+                                                    <div className="mt-2 pt-2 border-t border-gray-100 flex flex-wrap items-center justify-between gap-1 text-[10px] font-bold">
+                                                        {k.pulangAwal > 0 ? (
+                                                            <span className="text-indigo-700">Pulang Awal: {k.pulangAwal}</span>
+                                                        ) : <span />}
+                                                        {k.terlambat > 0 && (
+                                                            <span className="text-red-600 flex items-center gap-0.5"><AlertTriangle size={10} /> Terlambat: {k.terlambat}</span>
+                                                        )}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                        </div>
+                    )}
 
                     {/* Tab Navigasi */}
                     <div className="flex bg-gray-100 p-1 rounded-xl mb-6 max-w-md">
@@ -727,9 +835,9 @@ const MonitoringLiburan = () => {
                                         />
                                         <Search size={16} className="absolute left-3 top-2.5 text-gray-400" />
                                     </div>
-                                    {!isScopedKelasSaya && (
+                                    {(!isScopedKelasSaya || daftarKelasUnik.length > 1) && (
                                         <select value={filterKelas} onChange={(e) => setFilterKelas(e.target.value)} className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-sm font-medium text-gray-700">
-                                            <option value="SEMUA">Semua Kelas</option>
+                                            <option value="SEMUA">{isScopedKelasSaya ? 'Semua Kelas Bimbingan' : 'Semua Kelas'}</option>
                                             {daftarKelasUnik.map(k => <option key={k} value={k}>Kelas {k}</option>)}
                                         </select>
                                     )}
@@ -839,19 +947,14 @@ const MonitoringLiburan = () => {
                                     <Loader2 className="w-7 h-7 animate-spin mx-auto text-emerald-500 mb-2" /> Memuat rombongan konsulat...
                                 </div>
                             ) : scopedKonsulat.length === 0 ? (
-                                <div className="col-span-full bg-white border border-gray-200 rounded-2xl p-10 text-center text-gray-500 text-sm space-y-3">
-                                    {isScopedKelasSaya && dataKonsulat.length > 0 ? (
-                                        <>
-                                            <p>Belum ada santri kelas <strong>{kelasBimbingan.join(', ')}</strong> yang terdaftar pada rombongan konsulat.</p>
-                                            <button onClick={() => setHanyaKelasSaya(false)} className="px-4 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold transition-colors">
-                                                Lihat Semua Rombongan ({dataKonsulat.length})
-                                            </button>
-                                        </>
+                                <div className="col-span-full bg-white border border-gray-200 rounded-2xl p-10 text-center text-gray-500 text-sm">
+                                    {isScopedKelasSaya ? (
+                                        <p>Belum ada santri kelas <strong>{kelasBimbingan.join(', ') || '-'}</strong> yang terdaftar pada rombongan konsulat.</p>
                                     ) : <p>Belum ada rombongan konsulat pada periode ini.</p>}
                                 </div>
                             ) : scopedKonsulat.map(k => {
                                 const anggota = dataTiket.filter(t => t.konsulat_id === k.id).sort((a, b) => compareKelas(a.kelas, b.kelas) || a.nama_santri.localeCompare(b.nama_santri, 'id'));
-                                const anggotaKelasSaya = isWalikelas && kelasBimbingan.length > 0 ? anggota.filter(a => kelasBimbingan.includes(a.kelas)) : [];
+                                const anggotaKelasSaya = isWalikelas ? anggota.filter(a => kelasBimbingan.includes(a.kelas)) : [];
                                 const basisStats = isScopedKelasSaya ? anggotaKelasSaya : anggota;
                                 const siapAtauKeluar = basisStats.filter(a => ['SIAP_PULANG', 'SUDAH_PULANG', 'PULANG_AWAL', 'TIBA_DI_GERBANG', 'SUDAH_KEMBALI'].includes(a.status)).length;
                                 const sudahKembaliCount = basisStats.filter(a => a.status === 'SUDAH_KEMBALI').length;
@@ -871,7 +974,7 @@ const MonitoringLiburan = () => {
                                                 {isWalikelas && anggotaKelasSaya.length > 0 && (
                                                     <div className="pt-1">
                                                         <span className="px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded text-[10px] font-bold">
-                                                            {anggotaKelasSaya.length} Santri Kelas Anda (dari {anggota.length} total)
+                                                            {anggotaKelasSaya.length} Santri Kelas Anda
                                                         </span>
                                                     </div>
                                                 )}
@@ -897,7 +1000,7 @@ const MonitoringLiburan = () => {
 
                                         {canAccessKonsulatMaster ? (
                                             <div className="space-y-2 pt-2 border-t border-gray-100">
-                                                <button onClick={() => bukaModalAnggotaKonsulat(k, 0)} className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-colors">
+                                                <button onClick={() => bukaModalAnggotaKonsulat(k)} className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-colors">
                                                     <Eye size={14} /> Lihat Anggota ({anggota.length})
                                                 </button>
                                                 <div className="grid grid-cols-2 gap-2">
@@ -926,7 +1029,7 @@ const MonitoringLiburan = () => {
                                             </div>
                                         ) : (
                                             <div className="pt-2 border-t border-gray-100 flex items-center gap-2">
-                                                <button onClick={() => bukaModalAnggotaKonsulat(k, anggotaKelasSaya.length)} className="flex-1 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-colors">
+                                                <button onClick={() => bukaModalAnggotaKonsulat(k)} className="flex-1 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-colors">
                                                     <Eye size={14} /> Lihat Anggota ({isScopedKelasSaya ? anggotaKelasSaya.length : anggota.length})
                                                 </button>
                                                 {waPjHref && (
@@ -966,17 +1069,16 @@ const MonitoringLiburan = () => {
                         <div className="p-4 border-b border-gray-100 bg-white space-y-3">
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                                 {isWalikelas && kelasBimbingan.length > 0 && (
-                                    <div className="flex bg-gray-100 p-1 rounded-xl">
-                                        <button onClick={() => setTabAnggotaModal('KELAS_SAYA')} className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all ${tabAnggotaModal === 'KELAS_SAYA' ? 'bg-white text-emerald-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>Kelas Saya ({anggotaKelasSayaModal.length})</button>
-                                        <button onClick={() => setTabAnggotaModal('SEMUA')} className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all ${tabAnggotaModal === 'SEMUA' ? 'bg-white text-emerald-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>Semua Anggota ({semuaAnggotaModal.length})</button>
-                                    </div>
+                                    <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl w-fit">
+                                        Santri Kelas {kelasBimbingan.join(', ')} ({anggotaKelasSayaModal.length})
+                                    </span>
                                 )}
                                 <div className="flex items-center gap-2 sm:ml-auto">
                                     {!canAccessKonsulatMaster && getWaPjLink(activeKonsulatDetail, semuaAnggotaModal.length) && (
                                         <a href={getWaPjLink(activeKonsulatDetail, semuaAnggotaModal.length)} target="_blank" rel="noopener noreferrer" className="px-3 py-2 bg-green-50 hover:bg-green-100 text-green-700 border border-green-200 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors"><MessageCircle size={14} /> WA PJ</a>
                                     )}
                                     <button
-                                        onClick={() => handleExportExcelAnggotaKonsulat(activeKonsulatDetail, activeAnggotaBase, isModalModeKelasSaya ? `Kelas ${kelasBimbingan.join(', ')}` : 'Semua Anggota')}
+                                        onClick={() => handleExportExcelAnggotaKonsulat(activeKonsulatDetail, activeAnggotaBase, isWalikelas ? `Kelas ${kelasBimbingan.join(', ')}` : 'Semua Anggota')}
                                         disabled={activeAnggotaBase.length === 0}
                                         className="px-3 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
                                     >
@@ -987,7 +1089,7 @@ const MonitoringLiburan = () => {
                             <div className="relative">
                                 <input
                                     type="text"
-                                    placeholder={isAdmin || isModalModeKelasSaya ? 'Cari nama santri, kelas, kota asal, atau kode tiket...' : 'Cari nama santri, kelas, atau kota asal...'}
+                                    placeholder={isAdmin || isWalikelas ? 'Cari nama santri, kelas, kota asal, atau kode tiket...' : 'Cari nama santri, kelas, atau kota asal...'}
                                     value={searchAnggotaModal}
                                     onChange={(e) => setSearchAnggotaModal(e.target.value)}
                                     className="w-full pl-9 pr-4 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs focus:ring-2 focus:ring-emerald-500"
@@ -999,25 +1101,21 @@ const MonitoringLiburan = () => {
                         <div className="p-4 overflow-y-auto flex-1 bg-gray-50/50 space-y-2">
                             {filteredAnggotaModal.length === 0 ? (
                                 <div className="bg-white border border-gray-200 rounded-xl p-8 text-center text-xs text-gray-500">
-                                    {semuaAnggotaModal.length === 0
-                                        ? 'Belum ada santri yang terdaftar di rombongan ini.'
-                                        : isModalModeKelasSaya && anggotaKelasSayaModal.length === 0
-                                            ? `Tidak ada santri kelas ${kelasBimbingan.join(', ')} di rombongan ini.`
-                                            : 'Anggota tidak ditemukan.'}
+                                    {activeAnggotaBase.length === 0
+                                        ? (isWalikelas
+                                            ? `Tidak ada santri kelas ${kelasBimbingan.join(', ') || '-'} di rombongan ini.`
+                                            : 'Belum ada santri yang terdaftar di rombongan ini.')
+                                        : 'Anggota tidak ditemukan.'}
                                 </div>
                             ) : filteredAnggotaModal.map((item, idx) => {
-                                const isKelasSayaItem = isWalikelas && kelasBimbingan.includes(item.kelas);
                                 const allow = canAccessTiketDanWa(item);
                                 const waWaliHref = allow ? getWaTiketLink(item) : null;
                                 return (
-                                    <div key={item.id} className={`bg-white p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${isKelasSayaItem && !isModalModeKelasSaya ? 'border-emerald-300 bg-emerald-50/20' : 'border-gray-200'}`}>
+                                    <div key={item.id} className="bg-white p-3.5 rounded-xl border border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                                         <div className="flex items-start gap-3 min-w-0">
                                             <span className="w-6 h-6 rounded-full bg-gray-100 text-gray-500 text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">{idx + 1}</span>
                                             <div className="min-w-0">
-                                                <div className="flex flex-wrap items-center gap-1.5">
-                                                    <span className="font-bold text-sm text-gray-900">{item.nama_santri}</span>
-                                                    {isKelasSayaItem && !isModalModeKelasSaya && <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-700 rounded text-[9px] font-black">KELAS ANDA</span>}
-                                                </div>
+                                                <div className="font-bold text-sm text-gray-900">{item.nama_santri}</div>
                                                 <div className="text-[11px] text-gray-500 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                                                     <span className="font-bold text-gray-700">Kelas {item.kelas}</span>
                                                     <span>•</span><span>{item.kota_asal}</span>

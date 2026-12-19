@@ -5,7 +5,7 @@ import {
     Clock, ShieldCheck, ClipboardCheck, Home, AlertTriangle, Loader2,
     X, UserPlus, Trash2, RefreshCw, MapPin, Phone, FileSpreadsheet, LogOut,
     ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Pencil, Eye,
-    MessageCircle, Copy, Link2
+    MessageCircle, Copy, Link2, LayoutGrid, BarChart3
 } from 'lucide-react';
 import { supabase } from '../../services/supabaseClient';
 import * as XLSX from 'xlsx';
@@ -118,6 +118,9 @@ const ManajemenLiburan = () => {
     const [listPeriode, setListPeriode] = useState([]);
     const [selectedPeriodeId, setSelectedPeriodeId] = useState('');
     const [isLoadingPeriode, setIsLoadingPeriode] = useState(true);
+
+    // Tab tampilan statistik: 'GLOBAL' | 'PER_KELAS'
+    const [statViewMode, setStatViewMode] = useState('GLOBAL');
 
     const [tabAktif, setTabAktif] = useState('MONITORING');
     const [dataTiket, setDataTiket] = useState([]);
@@ -725,6 +728,21 @@ const ManajemenLiburan = () => {
 
     const daftarKelasUnik = [...new Set(dataTiket.map(t => t.kelas))].filter(k => k !== '-').sort(compareKelas);
 
+    const statsPerKelas = daftarKelasUnik.map(kelas => {
+        const items = dataTiket.filter(t => t.kelas === kelas);
+        return {
+            kelas,
+            total: items.length,
+            belumPulang: items.filter(t => t.status === 'BELUM_PULANG').length,
+            siapPulang: items.filter(t => t.status === 'SIAP_PULANG').length,
+            sudahPulang: items.filter(t => ['SUDAH_PULANG', 'PULANG_AWAL'].includes(t.status)).length,
+            pulangAwal: items.filter(t => t.status === 'PULANG_AWAL').length,
+            tibaGerbang: items.filter(t => t.status === 'TIBA_DI_GERBANG').length,
+            sudahKembali: items.filter(t => t.status === 'SUDAH_KEMBALI').length,
+            terlambat: items.filter(t => t.is_terlambat).length
+        };
+    });
+
     const filteredTiket = dataTiket.filter(t => {
         const q = searchQuery.toLowerCase();
         const matchSearch = t.nama_santri.toLowerCase().includes(q) || t.kode_tiket.toLowerCase().includes(q) || t.kota_asal.toLowerCase().includes(q);
@@ -847,7 +865,7 @@ const ManajemenLiburan = () => {
             ) : periodeAktifObj && (
                 <>
                     {/* Banner Info Periode */}
-                    <div className="bg-white border border-gray-200 rounded-2xl p-4 md:p-5 mb-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div className="bg-white border border-gray-200 rounded-2xl p-4 md:p-5 mb-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
                         <div className="space-y-1">
                             <div className="flex flex-wrap items-center gap-2">
                                 <span className="text-base font-black text-gray-800">{periodeAktifObj.nama_periode}</span>
@@ -871,23 +889,116 @@ const ManajemenLiburan = () => {
                         </div>
                     </div>
 
-                    {/* Kartu Statistik 5 Tahap */}
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
-                        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm"><div className="text-[11px] font-bold text-gray-400 uppercase">Total Santri</div><div className="text-2xl font-black text-gray-800 mt-1">{stats.total}</div></div>
-                        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm"><div className="text-[11px] font-bold text-gray-400 uppercase flex items-center gap-1"><Clock size={12} /> Belum Pulang</div><div className="text-2xl font-black text-gray-600 mt-1">{stats.belumPulang}</div></div>
-                        <div className="bg-amber-50/70 p-4 rounded-2xl border border-amber-200 shadow-sm"><div className="text-[11px] font-bold text-amber-700 uppercase flex items-center gap-1"><ClipboardCheck size={12} /> Siap Pulang</div><div className="text-2xl font-black text-amber-800 mt-1">{stats.siapPulang}</div></div>
-                        <div className="bg-blue-50/70 p-4 rounded-2xl border border-blue-200 shadow-sm">
-                            <div className="text-[11px] font-bold text-blue-700 uppercase flex items-center gap-1"><ShieldCheck size={12} /> Sudah Pulang</div>
-                            <div className="text-2xl font-black text-blue-800 mt-1">{stats.sudahPulang}</div>
-                            {stats.pulangAwal > 0 && <div className="text-[10px] font-bold text-indigo-700 mt-0.5">Termasuk {stats.pulangAwal} Pulang Awal</div>}
+                    {/* Tab Setting Tampilan Statistik (Global vs Per Kelas) */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                        <div className="inline-flex bg-gray-100 p-1 rounded-xl w-fit border border-gray-200/70">
+                            <button
+                                type="button"
+                                onClick={() => setStatViewMode('GLOBAL')}
+                                className={`px-3.5 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all ${statViewMode === 'GLOBAL' ? 'bg-white text-emerald-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                            >
+                                <BarChart3 size={14} /> Ringkasan Global
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setStatViewMode('PER_KELAS')}
+                                className={`px-3.5 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all ${statViewMode === 'PER_KELAS' ? 'bg-white text-emerald-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                            >
+                                <LayoutGrid size={14} /> Per Kelas ({statsPerKelas.length})
+                            </button>
                         </div>
-                        <div className="bg-purple-50/70 p-4 rounded-2xl border border-purple-200 shadow-sm"><div className="text-[11px] font-bold text-purple-700 uppercase flex items-center gap-1"><Home size={12} /> Tiba Gerbang</div><div className="text-2xl font-black text-purple-800 mt-1">{stats.tibaGerbang}</div></div>
-                        <div className="bg-emerald-50/70 p-4 rounded-2xl border border-emerald-200 shadow-sm">
-                            <div className="text-[11px] font-bold text-emerald-700 uppercase flex items-center gap-1"><CheckCircle2 size={12} /> Sudah Kembali</div>
-                            <div className="text-2xl font-black text-emerald-800 mt-1">{stats.sudahKembali}</div>
-                            {stats.terlambat > 0 && <div className="text-[10px] font-bold text-red-600 mt-0.5 flex items-center gap-1"><AlertTriangle size={10} /> {stats.terlambat} Terlambat</div>}
-                        </div>
+                        {statViewMode === 'PER_KELAS' && (
+                            <span className="text-[11px] text-gray-500 font-medium">
+                                Klik salah satu kartu kelas untuk memfilter tabel di bawahnya.
+                            </span>
+                        )}
                     </div>
+
+                    {/* AREA STATISTIK: RINGKASAN GLOBAL */}
+                    {statViewMode === 'GLOBAL' && (
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
+                            <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm"><div className="text-[11px] font-bold text-gray-400 uppercase">Total Santri</div><div className="text-2xl font-black text-gray-800 mt-1">{stats.total}</div></div>
+                            <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm"><div className="text-[11px] font-bold text-gray-400 uppercase flex items-center gap-1"><Clock size={12} /> Belum Pulang</div><div className="text-2xl font-black text-gray-600 mt-1">{stats.belumPulang}</div></div>
+                            <div className="bg-amber-50/70 p-4 rounded-2xl border border-amber-200 shadow-sm"><div className="text-[11px] font-bold text-amber-700 uppercase flex items-center gap-1"><ClipboardCheck size={12} /> Siap Pulang</div><div className="text-2xl font-black text-amber-800 mt-1">{stats.siapPulang}</div></div>
+                            <div className="bg-blue-50/70 p-4 rounded-2xl border border-blue-200 shadow-sm">
+                                <div className="text-[11px] font-bold text-blue-700 uppercase flex items-center gap-1"><ShieldCheck size={12} /> Sudah Pulang</div>
+                                <div className="text-2xl font-black text-blue-800 mt-1">{stats.sudahPulang}</div>
+                                {stats.pulangAwal > 0 && <div className="text-[10px] font-bold text-indigo-700 mt-0.5">Termasuk {stats.pulangAwal} Pulang Awal</div>}
+                            </div>
+                            <div className="bg-purple-50/70 p-4 rounded-2xl border border-purple-200 shadow-sm"><div className="text-[11px] font-bold text-purple-700 uppercase flex items-center gap-1"><Home size={12} /> Tiba Gerbang</div><div className="text-2xl font-black text-purple-800 mt-1">{stats.tibaGerbang}</div></div>
+                            <div className="bg-emerald-50/70 p-4 rounded-2xl border border-emerald-200 shadow-sm">
+                                <div className="text-[11px] font-bold text-emerald-700 uppercase flex items-center gap-1"><CheckCircle2 size={12} /> Sudah Kembali</div>
+                                <div className="text-2xl font-black text-emerald-800 mt-1">{stats.sudahKembali}</div>
+                                {stats.terlambat > 0 && <div className="text-[10px] font-bold text-red-600 mt-0.5 flex items-center gap-1"><AlertTriangle size={10} /> {stats.terlambat} Terlambat</div>}
+                            </div>
+                        </div>
+                    )}
+
+                    {/* AREA STATISTIK: KARTU PER KELAS */}
+                    {statViewMode === 'PER_KELAS' && (
+                        <div className="mb-6">
+                            {statsPerKelas.length === 0 ? (
+                                <div className="bg-white border border-gray-200 rounded-2xl p-6 text-center text-sm text-gray-500">
+                                    Belum ada data santri untuk ditampilkan per kelas.
+                                </div>
+                            ) : (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                                    {statsPerKelas.map((k) => {
+                                        const isSelectedKelas = filterKelas === k.kelas && tabAktif === 'MONITORING';
+                                        return (
+                                            <div
+                                                key={k.kelas}
+                                                onClick={() => {
+                                                    setTabAktif('MONITORING');
+                                                    setFilterKelas(prev => (prev === k.kelas ? 'SEMUA' : k.kelas));
+                                                }}
+                                                className={`bg-white p-4 rounded-2xl border shadow-sm cursor-pointer transition-all hover:shadow-md ${isSelectedKelas ? 'border-emerald-500 ring-2 ring-emerald-500/20' : 'border-gray-200 hover:border-emerald-300'}`}
+                                            >
+                                                <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-gray-100">
+                                                    <div className="font-black text-gray-800 text-sm">Kelas {k.kelas}</div>
+                                                    <span className="px-2 py-0.5 bg-gray-100 text-gray-700 rounded-full text-[11px] font-black">
+                                                        {k.total} Santri
+                                                    </span>
+                                                </div>
+                                                <div className="grid grid-cols-5 gap-1.5 text-center">
+                                                    <div className="bg-gray-50 rounded-xl p-1.5 border border-gray-100" title="Belum Pulang">
+                                                        <div className="text-[9px] font-bold text-gray-400 uppercase truncate">Belum</div>
+                                                        <div className="text-sm font-black text-gray-700 mt-0.5">{k.belumPulang}</div>
+                                                    </div>
+                                                    <div className="bg-amber-50/80 rounded-xl p-1.5 border border-amber-100" title="Siap Pulang">
+                                                        <div className="text-[9px] font-bold text-amber-700 uppercase truncate">Siap</div>
+                                                        <div className="text-sm font-black text-amber-800 mt-0.5">{k.siapPulang}</div>
+                                                    </div>
+                                                    <div className="bg-blue-50/80 rounded-xl p-1.5 border border-blue-100" title="Sudah Pulang (termasuk Pulang Awal)">
+                                                        <div className="text-[9px] font-bold text-blue-700 uppercase truncate">Pulang</div>
+                                                        <div className="text-sm font-black text-blue-800 mt-0.5">{k.sudahPulang}</div>
+                                                    </div>
+                                                    <div className="bg-purple-50/80 rounded-xl p-1.5 border border-purple-100" title="Tiba di Gerbang">
+                                                        <div className="text-[9px] font-bold text-purple-700 uppercase truncate">Tiba</div>
+                                                        <div className="text-sm font-black text-purple-800 mt-0.5">{k.tibaGerbang}</div>
+                                                    </div>
+                                                    <div className="bg-emerald-50/80 rounded-xl p-1.5 border border-emerald-100" title="Sudah Kembali">
+                                                        <div className="text-[9px] font-bold text-emerald-700 uppercase truncate">Kembali</div>
+                                                        <div className="text-sm font-black text-emerald-800 mt-0.5">{k.sudahKembali}</div>
+                                                    </div>
+                                                </div>
+                                                {(k.pulangAwal > 0 || k.terlambat > 0) && (
+                                                    <div className="mt-2 pt-2 border-t border-gray-100 flex flex-wrap items-center justify-between gap-1 text-[10px] font-bold">
+                                                        {k.pulangAwal > 0 ? (
+                                                            <span className="text-indigo-700">Pulang Awal: {k.pulangAwal}</span>
+                                                        ) : <span />}
+                                                        {k.terlambat > 0 && (
+                                                            <span className="text-red-600 flex items-center gap-0.5"><AlertTriangle size={10} /> Terlambat: {k.terlambat}</span>
+                                                        )}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                        </div>
+                    )}
 
                     {/* Tab Navigasi */}
                     <div className="flex bg-gray-100 p-1 rounded-xl mb-6 max-w-md">
