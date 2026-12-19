@@ -8,6 +8,23 @@ import { supabase } from '../../services/supabaseClient';
 import { AuthContext } from '../../App';
 import { Html5Qrcode } from 'html5-qrcode';
 
+// Helper: Cek apakah waktu scan keluar jatuh pada hari yang sama dengan hari ini (WIB)
+const isKeluarHariIni = (waktuKeluar) => {
+    if (!waktuKeluar) return false;
+    const tglKeluar = new Date(waktuKeluar).toLocaleDateString('id-ID', { timeZone: 'Asia/Jakarta' });
+    const tglHariIni = new Date().toLocaleDateString('id-ID', { timeZone: 'Asia/Jakarta' });
+    return tglKeluar === tglHariIni;
+};
+
+const formatJamWIB = (waktu) => {
+    if (!waktu) return '-';
+    return new Date(waktu).toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'Asia/Jakarta'
+    });
+};
+
 const ScanQR = ({ menuContext }) => {
     const { user } = useContext(AuthContext);
 
@@ -270,11 +287,17 @@ const ScanQR = ({ menuContext }) => {
                 stageTitle = 'Tahap 2 Berangkat • Keluar Gerbang';
                 actionLabel = 'Konfirmasi Keluar Pondok (Sudah Pulang)';
             } else if (status === 'SUDAH_PULANG' || status === 'PULANG_AWAL') {
-                nextStatus = 'TIBA_DI_GERBANG';
-                stageTitle = status === 'PULANG_AWAL'
-                    ? 'Tahap 1 Kembali • Tiba di Gerbang (Ex-Pulang Awal)'
-                    : 'Tahap 1 Kembali • Tiba di Gerbang';
-                actionLabel = 'Konfirmasi Tiba di Gerbang';
+                // KUNCI WAKTU BEDA HARI: Cegah double-scan langsung jadi TIBA DI GERBANG di hari yang sama
+                if (isKeluarHariIni(tiket.waktu_scan_security_pulang)) {
+                    const jamKeluar = formatJamWIB(tiket.waktu_scan_security_pulang);
+                    errorMessage = `Santri ini baru saja tercatat keluar gerbang hari ini pukul ${jamKeluar} WIB. Scan kedatangan (Tiba di Gerbang) hanya dapat dilakukan di hari berikutnya.`;
+                } else {
+                    nextStatus = 'TIBA_DI_GERBANG';
+                    stageTitle = status === 'PULANG_AWAL'
+                        ? 'Tahap 1 Kembali • Tiba di Gerbang (Ex-Pulang Awal)'
+                        : 'Tahap 1 Kembali • Tiba di Gerbang';
+                    actionLabel = 'Konfirmasi Tiba di Gerbang';
+                }
             } else if (status === 'TIBA_DI_GERBANG') {
                 errorMessage = 'Santri sudah tercatat tiba di gerbang. Arahkan santri ke meja Panitia Kedatangan untuk pemeriksaan barang.';
             } else if (status === 'SUDAH_KEMBALI') {
@@ -432,11 +455,11 @@ const ScanQR = ({ menuContext }) => {
                 return;
             }
 
-            // Deteksi otomatis fase Berangkat vs Kembali
+            // Deteksi otomatis fase Berangkat vs Kembali (termasuk kunci beda hari untuk Security)
             const isEligibleBerangkat = (m) => isPosKesantrian ? m.status === 'BELUM_PULANG' : m.status === 'SIAP_PULANG';
             const isEligibleKembali = (m) => isPosKesantrian
                 ? m.status === 'TIBA_DI_GERBANG'
-                : ['SUDAH_PULANG', 'PULANG_AWAL'].includes(m.status);
+                : (['SUDAH_PULANG', 'PULANG_AWAL'].includes(m.status) && !isKeluarHariIni(m.waktu_scan_security_pulang));
 
             const countBerangkat = formattedMembers.filter(isEligibleBerangkat).length;
             const countKembali = formattedMembers.filter(isEligibleKembali).length;
@@ -468,7 +491,7 @@ const ScanQR = ({ menuContext }) => {
             }
             return isPosKesantrian
                 ? m.status === 'TIBA_DI_GERBANG'
-                : ['SUDAH_PULANG', 'PULANG_AWAL'].includes(m.status);
+                : (['SUDAH_PULANG', 'PULANG_AWAL'].includes(m.status) && !isKeluarHariIni(m.waktu_scan_security_pulang));
         };
 
         setSelectedMemberIds(
@@ -823,6 +846,9 @@ const ScanQR = ({ menuContext }) => {
             }
         } else {
             if (!isPosKesantrian) {
+                if (['SUDAH_PULANG', 'PULANG_AWAL'].includes(st) && isKeluarHariIni(member.waktu_scan_security_pulang)) {
+                    return { eligible: false, label: 'Baru Keluar Hari Ini', badgeClass: 'bg-red-100 text-red-700' };
+                }
                 if (st === 'SUDAH_PULANG') return { eligible: true, label: 'Sedang Liburan', badgeClass: 'bg-emerald-50 text-emerald-700' };
                 if (st === 'PULANG_AWAL') return { eligible: true, label: 'Pulang Awal', badgeClass: 'bg-indigo-50 text-indigo-700' };
                 if (['TIBA_DI_GERBANG', 'SUDAH_KEMBALI'].includes(st)) {
